@@ -13,6 +13,23 @@ export type Activity = {
 }
 export type ActivityInput = Pick<Activity, 'title' | 'description' | 'type' | 'parent_id' | 'priority' | 'status' | 'estimate_points' | 'estimate_minutes' | 'due_date'>
 
+export function parseQuarterHours(raw: string): { minutes: number | null; error: string | null } {
+  const value = raw.trim()
+  if (!value) return { minutes: null, error: null }
+  const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(value)
+  if (!match) return { minutes: null, error: 'Inserisci le ore con la virgola, per esempio 1,25.' }
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(cents) || cents < 25 || cents % 25 !== 0 || cents * 3 / 5 > 2147483647) {
+    return { minutes: null, error: 'La stima deve essere almeno 0,25 ore, in incrementi di 0,25.' }
+  }
+  return { minutes: cents * 3 / 5, error: null }
+}
+
+export function formatHours(minutes: number | null): string {
+  if (minutes === null) return ''
+  return new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(minutes / 60)
+}
+
 export function validateActivity(input: ActivityInput, stories: Activity[]): string | null {
   if (!input.title.trim()) return 'Inserisci un titolo.'
   if (input.title.trim().length > 200) return 'Il titolo non può superare 200 caratteri.'

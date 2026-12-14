@@ -1,10 +1,21 @@
 import { describe, expect, it } from 'vitest'
-import { movedIds, sortActivities, validateActivity, type Activity, type ActivityInput } from './domain'
+import { formatHours, movedIds, parseQuarterHours, sortActivities, validateActivity, type Activity, type ActivityInput } from './domain'
 
 const story = { id: 's', owner_id: 'u', title: 'Story', description: '', type: 'story', parent_id: null, priority: 'high', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null, created_at: '', updated_at: '' } as Activity
 const input: ActivityInput = { title: 'Nuova', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 
 describe('regole backlog', () => {
+  it('converte ore intere e quarti con virgola italiana senza cifre spurie', () => {
+    expect(parseQuarterHours('1')).toEqual({ minutes: 60, error: null })
+    expect(parseQuarterHours('0,25')).toEqual({ minutes: 15, error: null })
+    expect(parseQuarterHours('1,75')).toEqual({ minutes: 105, error: null })
+    expect(parseQuarterHours('1.25')).toEqual({ minutes: 75, error: null })
+    expect(parseQuarterHours('')).toEqual({ minutes: null, error: null })
+    expect(formatHours(75)).toBe('1,25')
+    for (const invalid of ['0', '0,1', '0,76', '1,01', '1,234', '-0,25']) {
+      expect(parseQuarterHours(invalid).error).not.toBeNull()
+    }
+  })
   it('richiede titolo e parent valido, e impedisce stime incoerenti', () => {
     expect(validateActivity({ ...input, title: '   ' }, [story])).toMatch(/titolo/)
     expect(validateActivity({ ...input, type: 'subtask' }, [story])).toMatch(/User Story/)
