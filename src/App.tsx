@@ -1,16 +1,28 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { configured, deleteActivity, listActivities, reorderActivities, saveActivity, supabase } from './api'
+import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
 import { formatHours, movedIds, parseQuarterHours, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
+import SprintPanel from './SprintPanel'
+import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 
-function Editor({ activity, stories, ownerId, onClose, onSaved }: { activity: Activity | null; stories: Activity[]; ownerId: string; onClose: () => void; onSaved: () => Promise<void> }) {
+function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, onSaved, onStatusChange }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; ownerId: string; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean> }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const [hours, setHours] = useState(formatHours(activity?.estimate_minutes ?? null))
   const [hoursDirty, setHoursDirty] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(0)
+  useEffect(() => {
+    if (!activity || !sessions.some(session => !session.ended_at &&
+      (session.activity_id === activity.id || (activity.type === 'story' && allActivities.some(child => child.parent_id === activity.id && child.id === session.activity_id))))) return
+    const tick = () => setNow(Date.now())
+    const first = window.setTimeout(tick, 0)
+    const timer = window.setInterval(tick, 1000)
+    return () => { window.clearTimeout(first); window.clearInterval(timer) }
+  }, [activity, sessions, allActivities])
+  const ownSessions = activity ? sessions.filter(session => session.activity_id === activity.id) : []
   function patch(changes: Partial<ActivityInput>) { setForm(previous => ({ ...previous, ...changes })) }
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -24,7 +36,10 @@ function Editor({ activity, stories, ownerId, onClose, onSaved }: { activity: Ac
     const message = validateActivity(input, stories)
     if (message) { setError(message); return }
     setBusy(true); setError('')
-    try { await saveActivity(input, ownerId, activity?.id); await onSaved(); onClose() }
+    try {
+      if (activity && input.status !== activity.status && !await onStatusChange(activity, input.status)) return
+      await saveActivity(input, ownerId, activity?.id); await onSaved(); onClose()
+    }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Salvataggio non riuscito') }
     finally { setBusy(false) }
   }
@@ -38,11 +53,14 @@ function Editor({ activity, stories, ownerId, onClose, onSaved }: { activity: Ac
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
         <label>Descrizione<textarea rows={5} value={form.description} onChange={event => patch({ description: event.target.value })}/></label>
         <div className="form-grid"><label>Priorità<select value={form.priority} onChange={event => patch({ priority: event.target.value as Priority })}>{priorities.map(priority => <option value={priority} key={priority}>{priorityLabels[priority]}</option>)}</select></label>
-        <label>Stato<select value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label></div>
+        <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
           ? <label>Stima (SP)<input type="number" min="0.01" step="0.01" value={form.estimate_points ?? ''} onChange={event => patch({ estimate_points: event.target.value === '' ? null : Number(event.target.value) })}/></label>
           : <label>Stima (ore)<input type="text" inputMode="decimal" placeholder="Es. 1,25" value={hours} onChange={event => { setHours(event.target.value); setHoursDirty(true) }}/><small>Facoltativa, in incrementi di 0,25 ore</small></label>}
         <label>Scadenza<input type="date" value={form.due_date ?? ''} onChange={event => patch({ due_date: event.target.value || null })}/></label></div>
+        {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
+          <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
+        </section>}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
       </form>
@@ -54,14 +72,25 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null)
   const [checking, setChecking] = useState(configured)
   const [items, setItems] = useState<Activity[]>([])
+  const [sprints, setSprints] = useState<Sprint[]>([])
+  const [links, setLinks] = useState<SprintActivity[]>([])
+  const [sessions, setSessions] = useState<TimeSession[]>([])
+  const [view, setView] = useState<'product' | 'sprint' | 'history'>('sprint')
+  const [legacyChoice, setLegacyChoice] = useState('')
   const [editor, setEditor] = useState<Activity | 'new' | null>(null)
   const [error, setError] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const refreshSequence = useRef(0)
 
-  const refresh = useCallback(async () => { setItems(sortActivities(await listActivities())) }, [])
+  const refresh = useCallback(async () => {
+    const sequence = ++refreshSequence.current
+    const [activities, nextSprints, nextLinks, nextSessions] = await Promise.all([listActivities(), listSprints(), listSprintActivities(), listSessions()])
+    if (sequence !== refreshSequence.current) return
+    setItems(sortActivities(activities)); setSprints(nextSprints); setLinks(nextLinks); setSessions(nextSessions)
+  }, [])
   useEffect(() => {
     if (!supabase) return
     const client = supabase
@@ -81,8 +110,12 @@ export default function App() {
     return () => { active = false; subscription.subscription.unsubscribe() }
   }, [])
   // The fetch resolves asynchronously before it updates the activity list.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (user) void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Caricamento non riuscito')) }, [user, refresh])
+  useEffect(() => {
+    if (!user) return
+    const timer = window.setInterval(() => { void refresh().catch(() => undefined) }, 10000)
+    return () => window.clearInterval(timer)
+  }, [user, refresh])
 
   async function login(event: FormEvent) {
     event.preventDefault(); if (!supabase) return
@@ -97,11 +130,11 @@ export default function App() {
     setLoginBusy(false)
   }
   async function remove(item: Activity) {
-    if (items.some(child => child.parent_id === item.id)) { setError('Elimina prima i Subtask di questa User Story.'); return }
-    if (!window.confirm(`Eliminare “${item.title}”?`)) return
+    if (items.some(child => child.parent_id === item.id && !child.archived_at)) { setError('Archivia prima i Subtask di questa User Story.'); return }
+    if (!window.confirm(`Archiviare “${item.title}”? Resterà nello storico degli Sprint.`)) return
     setBusyId(item.id); setError('')
     try { await deleteActivity(item.id); await refresh() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Eliminazione non riuscita') }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Archiviazione non riuscita') }
     finally { setBusyId(null) }
   }
   async function move(item: Activity, direction: -1 | 1) {
@@ -112,14 +145,36 @@ export default function App() {
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Riordinamento non riuscito') }
     finally { setBusyId(null) }
   }
+  async function changeStatus(item: Activity, status: Status): Promise<boolean> {
+    if (item.status === status) return true
+    setError('')
+    try {
+      let result = await transitionActivity(item.id, status)
+      if (result.requires_confirmation) {
+        if (!window.confirm(`“${result.current_title}” è In Progress. Fermarla, riportarla a To Do e avviare “${item.title}”?`)) return false
+        result = await transitionActivity(item.id, status, true, result.current_id)
+      }
+      if (result.changed) await refresh()
+      return true
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Cambio stato non riuscito'); await refresh().catch(() => undefined); return false }
+  }
+  async function regularize() {
+    if (!window.confirm(legacyChoice ? 'Riprendere questa attività da ora e riportare le altre a To Do? Non verrà aggiunto tempo retroattivo.' : 'Riportare tutte le attività precedenti a To Do senza aggiungere tempo?')) return
+    try { await regularizeLegacyWip(legacyChoice || null); await refresh() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Regolarizzazione non riuscita') }
+  }
   if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta le variabili VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY. Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
   if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p><form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form></div></main>
-  const stories = items.filter(item => item.type === 'story')
-  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Product Backlog</strong></div><button className="secondary" onClick={() => { void supabase?.auth.signOut().then(() => { setUser(null); setItems([]) }) }}>Esci</button></header>
-    <main className="content"><div className="heading"><div><p className="eyebrow">INCREMENTO 01</p><h1>Le tue attività</h1><p>Organizza il lavoro per priorità e apri le schede per modificarlo.</p></div><button onClick={() => setEditor('new')}>+ Nuova attività</button></div>
-      {error && <p className="error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></p>}
-      {items.length === 0 && <div className="empty"><h2>Il backlog è vuoto</h2><p>Crea una User Story o un Task per iniziare.</p></div>}
-      {priorities.map(priority => { const group = items.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => <article className="card" key={item.id}><div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div><h3>{item.title}</h3>{item.parent_id && <p>↳ {stories.find(story => story.id === item.parent_id)?.title ?? 'User Story'}</p>}{item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}</div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === group.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Elimina</button></div></article>)}</div></section> })}
-    </main>{editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh}/>}</div>
+  const visible = items.filter(item => !item.archived_at)
+  const stories = visible.filter(item => item.type === 'story')
+  const legacy = visible.filter(item => item.legacy_wip)
+  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button className="secondary" onClick={() => { void supabase?.auth.signOut().then(() => { setUser(null); setItems([]) }) }}>Esci</button></header>
+    {error && <div className="global-error error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></div>}
+    {legacy.length > 0 && <section className="legacy-banner"><h2>Regolarizza le attività In Progress precedenti</h2><p>Non esistono sessioni per il tempo precedente. Scegli una sola attività da riprendere da ora, oppure fermale tutte. Fino alla conferma non possono partire nuovi timer.</p><div className="legacy-actions"><select aria-label="Attività da riprendere" value={legacyChoice} onChange={event => setLegacyChoice(event.target.value)}><option value="">Ferma tutte, torna a To Do</option>{legacy.map(item => <option key={item.id} value={item.id}>Riprendi {item.title}</option>)}</select><button onClick={() => void regularize()}>Conferma regolarizzazione</button></div></section>}
+    {view === 'product' ? <main className="content"><div className="heading"><div><p className="eyebrow">PRODUCT BACKLOG</p><h1>Le tue attività</h1><p>Organizza il lavoro per priorità e apri le schede per modificarlo.</p></div><button onClick={() => setEditor('new')}>+ Nuova attività</button></div>
+      {visible.length === 0 && <div className="empty"><h2>Il backlog è vuoto</h2><p>Crea una User Story o un Task per iniziare.</p></div>}
+      {priorities.map(priority => { const group = visible.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => <article className="card" key={item.id}><div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div><h3>{item.title}</h3>{item.parent_id && <p>↳ {stories.find(story => story.id === item.parent_id)?.title ?? 'User Story'}</p>}{item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}</div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === group.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div></article>)}</div></section> })}
+    </main> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor}/>}
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus}/>}</div>
 }

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+container="backlog-increment02-test-$$"
+output_a="$(mktemp)"
+output_b="$(mktemp)"
+cleanup_test_database() {
+  docker stop "$container" >/dev/null 2>&1 || true
+  unlink "$output_a" 2>/dev/null || true
+  unlink "$output_b" 2>/dev/null || true
+}
+trap cleanup_test_database EXIT
+docker run --rm --name "$container" -e POSTGRES_PASSWORD=localtest -d postgres:16 >/dev/null
+for attempt in $(seq 1 100); do
+  if docker logs "$container" 2>&1 | grep -q 'PostgreSQL init process complete' &&
+     docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+  if [ "$attempt" -eq 100 ]; then echo 'PostgreSQL non pronto' >&2; exit 1; fi
+  sleep 0.2
+done
+docker exec "$container" psql -U postgres -v ON_ERROR_STOP=1 -c 'create role authenticated; create role anon' >/dev/null
+docker exec "$container" createdb -U postgres increment02test
+docker exec "$container" createdb -U postgres increment02legacy
+
+apply_sql_file() {
+  local database="$1"
+  local file="$2"
+  docker exec -i "$container" psql -U postgres -d "$database" -v ON_ERROR_STOP=1 -f - < "$file" >/dev/null
+}
+
+for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
+  supabase/migrations/20260101000001_activity_grants.sql; do
+  apply_sql_file increment02test "$file"
+done
+apply_sql_file increment02test supabase/tests/activity_permissions.sql
+apply_sql_file increment02test supabase/migrations/20260101000002_sprints.sql
+apply_sql_file increment02test supabase/migrations/20260101000003_sprint_work.sql
+apply_sql_file increment02test supabase/tests/increment_02.sql
+
+for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
+  supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
+  supabase/tests/legacy_before.sql supabase/migrations/20260101000003_sprint_work.sql \
+  supabase/tests/legacy_after.sql; do
+  apply_sql_file increment02legacy "$file"
+done
+
+apply_sql_file increment02test supabase/tests/concurrency_fixture.sql
+run_transition() {
+  local activity_id="$1"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000031',false); select public.transition_activity('$activity_id','in_progress');"
+}
+run_transition '30000000-0000-0000-0000-000000000031' > "$output_a" &
+first_pid=$!
+run_transition '30000000-0000-0000-0000-000000000032' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.activities where owner_id='00000000-0000-0000-0000-000000000031' and status='in_progress'),(select count(*) from public.time_sessions where owner_id='00000000-0000-0000-0000-000000000031' and ended_at is null);")"
+if [ "$counts" != '1|1' ]; then echo "WIP/sessioni concorrenti non validi: $counts" >&2; exit 1; fi
+if ! (grep -q 'changed' "$output_a" && grep -q 'requires_confirmation' "$output_b") &&
+   ! (grep -q 'changed' "$output_b" && grep -q 'requires_confirmation' "$output_a"); then
+  echo 'La seconda transizione non ha richiesto conferma' >&2
+  exit 1
+fi
+echo 'Migrazioni, integrazione, upgrade legacy e concorrenza: OK'
