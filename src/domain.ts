@@ -13,6 +13,22 @@ export type Activity = {
 }
 export type ActivityInput = Pick<Activity, 'title' | 'description' | 'type' | 'parent_id' | 'priority' | 'status' | 'estimate_points' | 'estimate_minutes' | 'due_date'>
 
+export function parseStoryPoints(raw: string): { points: number | null; error: string | null } {
+  const value = raw.trim()
+  if (!value) return { points: null, error: null }
+  const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(value)
+  if (!match) return { points: null, error: 'Inserisci gli SP con al massimo due decimali, per esempio 5 o 5,5.' }
+  const hundredths = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+  if (!Number.isSafeInteger(hundredths) || hundredths < 1 || hundredths > 9_999_999) {
+    return { points: null, error: 'La stima SP deve essere positiva e non superare 99999,99.' }
+  }
+  return { points: hundredths / 100, error: null }
+}
+
+export function formatStoryPoints(points: number | null): string {
+  return points === null ? '' : new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(points)
+}
+
 export function parseQuarterHours(raw: string): { minutes: number | null; error: string | null } {
   const value = raw.trim()
   if (!value) return { minutes: null, error: null }

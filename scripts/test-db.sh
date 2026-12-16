@@ -35,6 +35,7 @@ apply_sql_file increment02test supabase/tests/activity_permissions.sql
 apply_sql_file increment02test supabase/migrations/20260101000002_sprints.sql
 apply_sql_file increment02test supabase/migrations/20260101000003_sprint_work.sql
 apply_sql_file increment02test supabase/tests/increment_02.sql
+apply_sql_file increment02test supabase/tests/security_increment_02.sql
 
 for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
   supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
@@ -63,4 +64,4 @@ if ! (grep -q 'changed' "$output_a" && grep -q 'requires_confirmation' "$output_
   echo 'La seconda transizione non ha richiesto conferma' >&2
   exit 1
 fi
-echo 'Migrazioni, integrazione, upgrade legacy e concorrenza: OK'
+echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

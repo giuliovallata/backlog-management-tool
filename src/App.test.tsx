@@ -90,6 +90,11 @@ describe('accesso e creazione', () => {
     fireEvent.change(screen.getByLabelText('Stima (SP)'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ estimate_points: 3, estimate_minutes: null }), fakeUser.id, undefined))
+    fireEvent.click(screen.getByRole('button', { name: /Nuova attività/ }))
+    fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: 'Story con virgola' } })
+    fireEvent.change(screen.getByLabelText('Stima (SP)'), { target: { value: '5,5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ estimate_points: 5.5, estimate_minutes: null }), fakeUser.id, undefined))
   })
   it('modifica, riordina e archivia con conferma', async () => {
     const first = { id: 'a', owner_id: fakeUser.id, title: 'Prima', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: 61, due_date: null, created_at: '', updated_at: '' }

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
-import { formatHours, movedIds, parseQuarterHours, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
+import { formatHours, formatStoryPoints, movedIds, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 
@@ -11,6 +11,8 @@ function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, 
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const [hours, setHours] = useState(formatHours(activity?.estimate_minutes ?? null))
   const [hoursDirty, setHoursDirty] = useState(false)
+  const [pointsText, setPointsText] = useState(formatStoryPoints(activity?.estimate_points ?? null))
+  const [pointsDirty, setPointsDirty] = useState(false)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(0)
@@ -32,7 +34,13 @@ function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, 
         ? { minutes: form.estimate_minutes, error: null }
         : parseQuarterHours(hours)
     if (parsedHours.error) { setError(parsedHours.error); return }
-    const input = { ...form, estimate_minutes: parsedHours.minutes }
+    const parsedPoints = form.type !== 'story'
+      ? { points: null, error: null }
+      : activity && !pointsDirty && form.type === activity.type
+        ? { points: form.estimate_points, error: null }
+        : parseStoryPoints(pointsText)
+    if (parsedPoints.error) { setError(parsedPoints.error); return }
+    const input = { ...form, estimate_points: parsedPoints.points, estimate_minutes: parsedHours.minutes }
     const message = validateActivity(input, stories)
     if (message) { setError(message); return }
     setBusy(true); setError('')
@@ -48,14 +56,14 @@ function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, 
       <header className="sheet-header"><h2>{activity ? 'Modifica attività' : 'Nuova attività'}</h2><button className="quiet" type="button" onClick={onClose} aria-label="Chiudi">✕</button></header>
       <form onSubmit={submit} className="form">
         <label>Titolo *<input autoFocus maxLength={200} required value={form.title} onChange={event => patch({ title: event.target.value })}/></label>
-        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setHours(''); setHoursDirty(true) }}>
+        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setHours(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
           {Object.entries(typeLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label>
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
         <label>Descrizione<textarea rows={5} value={form.description} onChange={event => patch({ description: event.target.value })}/></label>
         <div className="form-grid"><label>Priorità<select value={form.priority} onChange={event => patch({ priority: event.target.value as Priority })}>{priorities.map(priority => <option value={priority} key={priority}>{priorityLabels[priority]}</option>)}</select></label>
         <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
-          ? <label>Stima (SP)<input type="number" min="0.01" step="0.01" value={form.estimate_points ?? ''} onChange={event => patch({ estimate_points: event.target.value === '' ? null : Number(event.target.value) })}/></label>
+          ? <label>Stima (SP)<input type="text" inputMode="decimal" placeholder="Es. 5 o 5,5" value={pointsText} onChange={event => { setPointsText(event.target.value); setPointsDirty(true) }}/></label>
           : <label>Stima (ore)<input type="text" inputMode="decimal" placeholder="Es. 1,25" value={hours} onChange={event => { setHours(event.target.value); setHoursDirty(true) }}/><small>Facoltativa, in incrementi di 0,25 ore</small></label>}
         <label>Scadenza<input type="date" value={form.due_date ?? ''} onChange={event => patch({ due_date: event.target.value || null })}/></label></div>
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
