@@ -1,0 +1,131 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { addSprintActivity, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
+import { formatHours, priorities, priorityLabels, sortActivities, statusLabels, type Activity, type Status } from './domain'
+import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
+
+function localDate(date: Date): string {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+}
+const today = new Date()
+const nextWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6)
+function initialSprint(): SprintInput {
+  return { starts_on: localDate(today), ends_on: localDate(nextWeek), goal: null, capacity_minutes: 0, capacity_sp: 0 }
+}
+function parseCapacityHours(value: string): number | null {
+  const match = /^(\d+)(?:[,.](\d{1,2}))?$/.exec(value.trim())
+  if (!match) return null
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+  return Number.isSafeInteger(cents) && cents * 3 / 5 <= 2147483647 ? Math.round(cents * 3 / 5) : null
+}
+function SprintForm({ sprint, ownerId, refresh, report, cancel }: { sprint?: Sprint; ownerId: string; refresh: () => Promise<void>; report: (message: string) => void; cancel?: () => void }) {
+  const [form, setForm] = useState<SprintInput>(sprint ? { starts_on: sprint.starts_on, ends_on: sprint.ends_on, goal: sprint.goal, capacity_minutes: sprint.capacity_minutes, capacity_sp: sprint.capacity_sp } : initialSprint)
+  const [hours, setHours] = useState(formatHours(form.capacity_minutes))
+  const [busy, setBusy] = useState(false)
+  function patch(changes: Partial<SprintInput>) { setForm(previous => ({ ...previous, ...changes })) }
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    const minutes = parseCapacityHours(hours)
+    if (minutes === null || !Number.isFinite(form.capacity_sp) || form.capacity_sp < 0 || form.ends_on < form.starts_on) {
+      report('Controlla date e capacità. Le ore devono essere un numero non negativo.'); return
+    }
+    setBusy(true)
+    try {
+      const input = { ...form, capacity_minutes: minutes, goal: form.goal?.trim() || null }
+      if (sprint) await updateSprint(sprint.id, input)
+      else await createSprint(input, ownerId)
+      await refresh(); cancel?.()
+    } catch (cause) { report(cause instanceof Error ? cause.message : 'Sprint non salvato') }
+    finally { setBusy(false) }
+  }
+  return <form className="sprint-form" onSubmit={submit}>
+    <div className="form-grid"><label>Inizio<input type="date" required value={form.starts_on} onChange={event => patch({ starts_on: event.target.value })}/></label><label>Fine inclusa<input type="date" required value={form.ends_on} onChange={event => patch({ ends_on: event.target.value })}/></label></div>
+    <label>Goal (facoltativo)<input value={form.goal ?? ''} onChange={event => patch({ goal: event.target.value })}/></label>
+    <div className="form-grid"><label>Ore disponibili<input inputMode="decimal" required value={hours} onChange={event => setHours(event.target.value)}/></label><label>Capacità SP<input type="number" min="0" step="0.01" required value={form.capacity_sp} onChange={event => patch({ capacity_sp: Number(event.target.value) })}/></label></div>
+    <div className="actions">{cancel && <button type="button" className="secondary" onClick={cancel}>Annulla</button>}<button disabled={busy}>{busy ? 'Salvataggio…' : sprint ? 'Aggiorna Sprint' : 'Crea Sprint'}</button></div>
+  </form>
+}
+
+function ActivitySessions({ entry, sessions, activities, now, closed }: { entry: SprintEntry; sessions: TimeSession[]; activities: Activity[]; now: number; closed: boolean }) {
+  const own = sessions.filter(session => session.activity_id === entry.id)
+  const total = own.reduce((sum, session) => sum + sessionSeconds(session, now), 0)
+  const aggregate = entry.type === 'story' ? storySeconds(entry.id, activities, sessions, now) : null
+  return <details className="sessions"><summary>Tempo {formatDuration(total)}{aggregate !== null && ` · Story + Subtask ${formatDuration(aggregate)}`}</summary>
+    {own.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{own.map(session => <li key={session.id}><time>{new Date(session.started_at).toLocaleString('it-IT')}</time> → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : closed ? '—' : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}
+  </details>
+}
+
+export default function SprintPanel({ view, ownerId, activities, sprints, links, sessions, refresh, report, changeStatus, openActivity }: {
+  view: 'sprint' | 'history'; ownerId: string; activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[];
+  refresh: () => Promise<void>; report: (message: string) => void; changeStatus: (activity: Activity, status: Status) => Promise<boolean>;
+  openActivity: (activity: Activity) => void
+}) {
+  const [editing, setEditing] = useState(false)
+  const [chosenHistory, setChosenHistory] = useState('')
+  const [candidate, setCandidate] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(0)
+  useEffect(() => {
+    if (!sessions.some(session => !session.ended_at)) return
+    const tick = () => setNow(Date.now())
+    const first = window.setTimeout(tick, 0)
+    const timer = window.setInterval(tick, 1000)
+    return () => { window.clearTimeout(first); window.clearInterval(timer) }
+  }, [sessions])
+  const active = sprints.find(sprint => !sprint.closed_at)
+  const closed = sprints.filter(sprint => sprint.closed_at).sort((a, b) => b.starts_on.localeCompare(a.starts_on) || b.id.localeCompare(a.id))
+  const sprint = view === 'sprint' ? active : closed.find(item => item.id === chosenHistory) ?? closed[0]
+  const entries = sprint ? entriesForSprint(sprint, links, activities) : []
+  const metrics = sprint ? sprintMetrics(sprint, entries, sessions, now) : null
+  const entryIds = new Set(entries.map(entry => entry.id))
+  const candidates = activities.filter(activity => !activity.archived_at && !entryIds.has(activity.id) && activity.status !== 'in_progress')
+  const shownSessions = sprint?.closed_at ? sessions.filter(session => session.sprint_id === sprint.id) : sessions
+  const capacityWarning = metrics && (metrics.planned_sp > metrics.capacity_sp || metrics.independent_task_estimate_minutes > metrics.capacity_minutes)
+  async function add() {
+    if (!active || !candidate) return
+    const activity = candidates.find(item => item.id === candidate)
+    if (!activity) return
+    const overHours = activity.type === 'task' && (metrics?.independent_task_estimate_minutes ?? 0) + (activity.estimate_minutes ?? 0) > active.capacity_minutes
+    const overSp = activity.type === 'story' && (metrics?.planned_sp ?? 0) + (activity.estimate_points ?? 0) > active.capacity_sp
+    if ((overHours || overSp) && !window.confirm('Questa aggiunta supera la capacità dichiarata. Continuare?')) return
+    setBusy(true)
+    try { await addSprintActivity(active.id, candidate); await refresh(); setCandidate('') }
+    catch (cause) { report(cause instanceof Error ? cause.message : 'Aggiunta non riuscita') }
+    finally { setBusy(false) }
+  }
+  async function remove(entry: SprintEntry) {
+    if (!active || !window.confirm(`Rimuovere “${entry.title}” dallo Sprint? L'attività resta nel Product Backlog.`)) return
+    setBusy(true)
+    try { await removeSprintActivity(active.id, entry.id); await refresh() }
+    catch (cause) { report(cause instanceof Error ? cause.message : 'Rimozione non riuscita') }
+    finally { setBusy(false) }
+  }
+  async function finish() {
+    if (!active) return
+    const incomplete = entries.filter(entry => entry.status !== 'done').length
+    if (!window.confirm(`Chiudere lo Sprint? ${incomplete} attività incomplete resteranno nel Product Backlog senza carryover automatico.`)) return
+    setBusy(true)
+    try {
+      const result = await closeSprint(active.id)
+      if (result.requires_confirmation) {
+        if (!window.confirm(`Ci sono ${result.active_count} timer attivi nello Sprint. Fermarli e riportare le attività a To Do?`)) return
+        await closeSprint(active.id, true)
+      }
+      await refresh()
+    } catch (cause) { report(cause instanceof Error ? cause.message : 'Chiusura non riuscita') }
+    finally { setBusy(false) }
+  }
+  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/></>}</main>
+  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button onClick={() => void finish()} disabled={busy}>Chiudi Sprint</button></div>}</div>
+    {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
+    {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
+    {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatHours(metrics.independent_task_estimate_minutes)} h</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
+    {capacityWarning && <p className="warning" role="status">La pianificazione supera la capacità dichiarata.</p>}
+    {!sprint.closed_at && <section className="planning"><h2>Aggiungi dal Product Backlog</h2><p>Story e Subtask si selezionano separatamente. I Subtask richiedono la Story nello Sprint e non aumentano la capacità pianificata.</p><div className="form-grid"><select aria-label="Attività da aggiungere" value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">Seleziona un'attività</option>{sortActivities(candidates).map(activity => <option key={activity.id} value={activity.id} disabled={activity.type === 'subtask' && !entryIds.has(activity.parent_id ?? '')}>{activity.title} · {activity.type}</option>)}</select><button disabled={!candidate || busy} onClick={() => void add()}>Aggiungi</button></div></section>}
+    <section className="kanban" aria-label="Kanban dello Sprint">{(['todo','in_progress','blocked','done'] as Status[]).map(status => <div className="kanban-column" key={status}><h2>{statusLabels[status]} <small>{entries.filter(entry => entry.status === status).length}</small></h2>{entries.filter(entry => entry.status === status).sort((a,b) => priorities.indexOf(a.priority) - priorities.indexOf(b.priority) || a.rank-b.rank || a.id.localeCompare(b.id)).map(entry => {
+      const activity = activities.find(item => item.id === entry.id)
+      return <article className="kanban-card" key={entry.id}><div className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span></div><h3>{entry.title}</h3>{entry.parent_id && <p>↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</p>}
+        <ActivitySessions entry={entry} sessions={shownSessions} activities={activities} now={now} closed={Boolean(sprint.closed_at)}/>
+        {!sprint.closed_at && activity && <div className="kanban-actions"><select aria-label={`Stato ${entry.title}`} value={entry.status} onChange={event => void changeStatus(activity, event.target.value as Status)}>{Object.entries(statusLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select><button className="quiet" onClick={() => openActivity(activity)}>Apri</button><button className="quiet danger" onClick={() => void remove(entry)} disabled={busy}>Rimuovi</button></div>}</article>
+    })}</div>)}</section>
+  </main>
+}

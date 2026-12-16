@@ -3,13 +3,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 const fakeUser = { id: 'user-1', email: 'owner@example.test' }
-const { signIn, signOut, rpc, list, save, remove, reorder, unsubscribe } = vi.hoisted(() => ({
-  signIn: vi.fn(), signOut: vi.fn(), rpc: vi.fn(), list: vi.fn(), save: vi.fn(), remove: vi.fn(), reorder: vi.fn(), unsubscribe: vi.fn()
+const { signIn, signOut, rpc, list, save, remove, reorder, sprintList, linkList, sessionList, transition, regularize, unsubscribe } = vi.hoisted(() => ({
+  signIn: vi.fn(), signOut: vi.fn(), rpc: vi.fn(), list: vi.fn(), save: vi.fn(), remove: vi.fn(), reorder: vi.fn(),
+  sprintList: vi.fn(), linkList: vi.fn(), sessionList: vi.fn(), transition: vi.fn(), regularize: vi.fn(), unsubscribe: vi.fn()
 }))
 vi.mock('./api', () => ({
   configured: true,
   supabase: { auth: { getUser: () => Promise.resolve({ data: { user: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe } } }), signInWithPassword: signIn, signOut }, rpc },
-  listActivities: list, saveActivity: save, deleteActivity: remove, reorderActivities: reorder
+  listActivities: list, saveActivity: save, deleteActivity: remove, reorderActivities: reorder,
+  listSprints: sprintList, listSprintActivities: linkList, listSessions: sessionList,
+  transitionActivity: transition, regularizeLegacyWip: regularize
 }))
 
 describe('accesso e creazione', () => {
@@ -20,6 +23,11 @@ describe('accesso e creazione', () => {
     signOut.mockResolvedValue({ error: null })
     rpc.mockResolvedValue({ data: true, error: null })
     list.mockResolvedValue([])
+    sprintList.mockResolvedValue([])
+    linkList.mockResolvedValue([])
+    sessionList.mockResolvedValue([])
+    transition.mockResolvedValue({ changed: true })
+    regularize.mockResolvedValue(undefined)
     save.mockResolvedValue(undefined)
     remove.mockResolvedValue(undefined)
     reorder.mockResolvedValue(undefined)
@@ -31,6 +39,7 @@ describe('accesso e creazione', () => {
     fireEvent.change(screen.getByLabelText('Email'), { target: { value: 'owner@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Product Backlog' }))
     fireEvent.click(await screen.findByRole('button', { name: /Nuova attività/ }))
     fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: '  Prima story  ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
@@ -52,6 +61,7 @@ describe('accesso e creazione', () => {
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Product Backlog' }))
     fireEvent.click(await screen.findByRole('button', { name: /Nuova attività/ }))
     fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: 'Task stimato' } })
     fireEvent.change(screen.getByLabelText('Tipo'), { target: { value: 'task' } })
@@ -80,8 +90,13 @@ describe('accesso e creazione', () => {
     fireEvent.change(screen.getByLabelText('Stima (SP)'), { target: { value: '3' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ estimate_points: 3, estimate_minutes: null }), fakeUser.id, undefined))
+    fireEvent.click(screen.getByRole('button', { name: /Nuova attività/ }))
+    fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: 'Story con virgola' } })
+    fireEvent.change(screen.getByLabelText('Stima (SP)'), { target: { value: '5,5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ estimate_points: 5.5, estimate_minutes: null }), fakeUser.id, undefined))
   })
-  it('modifica, riordina ed elimina con conferma', async () => {
+  it('modifica, riordina e archivia con conferma', async () => {
     const first = { id: 'a', owner_id: fakeUser.id, title: 'Prima', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: 61, due_date: null, created_at: '', updated_at: '' }
     const second = { ...first, id: 'b', title: 'Seconda', rank: 2048 }
     list.mockResolvedValue([first, second])
@@ -90,16 +105,60 @@ describe('accesso e creazione', () => {
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Product Backlog' }))
     expect(await screen.findByText('Prima')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Sposta giù Prima' }))
     await waitFor(() => expect(reorder).toHaveBeenCalledWith('high', ['b', 'a']))
     fireEvent.click(screen.getAllByRole('button', { name: 'Apri' })[0])
     fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: 'Prima aggiornata' } })
+    fireEvent.change(screen.getByLabelText('Stato'), { target: { value: 'in_progress' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
+    await waitFor(() => expect(transition).toHaveBeenCalledWith('a', 'in_progress'))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Prima aggiornata', estimate_minutes: 61 }), fakeUser.id, 'a'))
-    fireEvent.click(screen.getAllByRole('button', { name: 'Elimina' })[0])
+    fireEvent.click(screen.getAllByRole('button', { name: 'Archivia' })[0])
     await waitFor(() => expect(remove).toHaveBeenCalledWith('a'))
     expect(window.confirm).toHaveBeenCalled()
     vi.restoreAllMocks()
+  })
+  it('inoltra le transizioni Kanban al server e conferma il cambio WIP', async () => {
+    const item = { id: 'a', owner_id: fakeUser.id, title: 'Task attivo', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: 60, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '' }
+    list.mockResolvedValue([item])
+    sprintList.mockResolvedValue([{ id: 's', owner_id: fakeUser.id, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: null, capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '' }])
+    linkList.mockResolvedValue([{ sprint_id: 's', activity_id: 'a', owner_id: fakeUser.id, added_at: '', closed_snapshot: null }])
+    transition.mockResolvedValueOnce({ requires_confirmation: true, current_id: 'other', current_title: 'Altro task' }).mockResolvedValueOnce({ changed: true })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.change(await screen.findByLabelText('Stato Task attivo'), { target: { value: 'in_progress' } })
+    await waitFor(() => expect(transition).toHaveBeenNthCalledWith(2, 'a', 'in_progress', true, 'other'))
+    expect(window.confirm).toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+  it('richiede conferma per regolarizzare lo stato legacy', async () => {
+    list.mockResolvedValue([{ id: 'old', owner_id: fakeUser.id, title: 'Vecchio task', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'in_progress', estimate_points: null, estimate_minutes: 60, due_date: null, archived_at: null, legacy_wip: true, created_at: '', updated_at: '' }])
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.change(await screen.findByLabelText('Attività da riprendere'), { target: { value: 'old' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Conferma regolarizzazione' }))
+    await waitFor(() => expect(regularize).toHaveBeenCalledWith('old'))
+    vi.restoreAllMocks()
+  })
+  it('mostra le sessioni anche per un Task fuori dallo Sprint', async () => {
+    list.mockResolvedValue([{ id: 'outside', owner_id: fakeUser.id, title: 'Task fuori Sprint', description: '', type: 'task', parent_id: null, priority: 'medium', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: 60, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '' }])
+    sessionList.mockResolvedValue([{ id: 'session', owner_id: fakeUser.id, activity_id: 'outside', sprint_id: null, started_at: '2026-01-05T10:00:00Z', ended_at: '2026-01-05T11:00:00Z' }])
+    render(<App />)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Product Backlog' }))
+    expect(await screen.findByText('Task fuori Sprint')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Apri' }))
+    expect(screen.getByText('Tempo diretto 1:00:00')).toBeInTheDocument()
+    expect(screen.getByText('Sessioni precedenti (1)')).toBeInTheDocument()
   })
 })

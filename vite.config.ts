@@ -16,5 +16,5 @@ export default defineConfig({
     },
     workbox: { navigateFallback: '/index.html', globPatterns: ['**/*.{js,css,html,svg}'] }
   })],
-  test: { environment: 'jsdom', setupFiles: './src/test/setup.ts' }
+  test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'jsdom', setupFiles: './src/test/setup.ts' }
 })
