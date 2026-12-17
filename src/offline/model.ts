@@ -10,7 +10,7 @@ export type OperationKind =
   | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder'
   | 'sprint_create' | 'sprint_update' | 'sprint_add' | 'sprint_remove'
   | 'sprint_create_draft' | 'sprint_choose_active' | 'sprint_add_draft' | 'sprint_activate_draft'
-  | 'transition' | 'sprint_close' | 'session_reconcile' | 'resolution_discard'
+  | 'transition' | 'sprint_close' | 'session_reconcile' | 'session_reconcile_many' | 'resolution_discard'
 
 export type SyncOperation = {
   id: string; kind: OperationKind; data: Record<string, unknown>; expected: Record<string, unknown>

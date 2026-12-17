@@ -37,7 +37,9 @@ apply_sql_file increment02test supabase/migrations/20260101000003_sprint_work.sq
 apply_sql_file increment02test supabase/tests/increment_02.sql
 apply_sql_file increment02test supabase/tests/security_increment_02.sql
 apply_sql_file increment02test supabase/migrations/20260101000004_offline_sync.sql
+apply_sql_file increment02test supabase/migrations/20260101000005_multi_session_reconciliation.sql
 apply_sql_file increment02test supabase/tests/increment_03.sql
+apply_sql_file increment02test supabase/tests/bug_003.sql
 
 for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
   supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
@@ -47,6 +49,7 @@ for file in supabase/tests/bootstrap_local.sql supabase/migrations/2026010100000
 done
 apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_before.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000004_offline_sync.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000005_multi_session_reconciliation.sql
 apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_after.sql
 
 apply_sql_file increment02test supabase/tests/concurrency_fixture.sql

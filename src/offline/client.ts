@@ -12,6 +12,15 @@ export type SyncStatus = {
 
 type Listener = () => void
 type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions'
+export type TimeAllocation = 'remote' | 'local' | 'split_remote_first' | 'split_local_first'
+export type TimeChoice = { remote_session_id: string; allocation: TimeAllocation; cut_at: string | null }
+
+function overlaps(local: TimeSession, remote: TimeSession): boolean {
+  const end = Date.now()
+  return (!remote.ended_at || Date.parse(remote.ended_at) > Date.parse(remote.started_at))
+    && Date.parse(local.started_at) < (remote.ended_at ? Date.parse(remote.ended_at) : end)
+    && Date.parse(remote.started_at) < (local.ended_at ? Date.parse(local.ended_at) : end)
+}
 
 function errorText(cause: unknown): string {
   return cause instanceof Error ? cause.message : 'Sincronizzazione non riuscita'
@@ -31,7 +40,9 @@ function touched(op: SyncOperation): string[] {
   if (op.kind === 'sprint_add' || op.kind === 'sprint_remove' || op.kind === 'sprint_add_draft') return [`sprint:${data.sprint_id}`, `activity:${data.activity_id}`]
   if (op.kind.startsWith('sprint_')) return [`sprint:${data.id}`]
   if (op.kind === 'transition') return ['wip', `activity:${data.activity_id}`]
-  if (op.kind === 'session_reconcile') return ['wip', `activity:${(data.local_session as TimeSession)?.activity_id}`, `activity:${data.remote_activity_id}`]
+  if (op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') return ['wip',
+    `activity:${(data.local_session as TimeSession)?.activity_id}`,
+    ...(op.expected.remote_sessions as TimeSession[] | undefined ?? []).map(session => `activity:${session.activity_id}`)]
   return []
 }
 
@@ -48,7 +59,7 @@ function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOpera
     if (local) target.sprints = [...target.sprints.filter(item => item.id !== sprintId), local]
     target.links = [...target.links.filter(item => item.sprint_id !== sprintId), ...previous.links.filter(item => item.sprint_id === sprintId)]
   }
-  if (op.kind === 'transition' || op.kind === 'sprint_close' || op.kind === 'session_reconcile') {
+  if (op.kind === 'transition' || op.kind === 'sprint_close' || op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') {
     const localIds = new Set(previous.sessions.map(item => item.id))
     target.sessions = [...target.sessions.filter(item => !localIds.has(item.id)), ...previous.sessions]
   }
@@ -58,7 +69,7 @@ function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOpera
 function project(remote: Snapshot, operations: SyncOperation[], previous: Snapshot): Snapshot {
   let view = structuredClone(remote)
   for (const op of operations) {
-    if (op.kind === 'session_reconcile') { view = preserveLocalEntity(view, previous, op); continue }
+    if (op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') { view = preserveLocalEntity(view, previous, op); continue }
     try { view = applyOperation(view, op) }
     catch { view = preserveLocalEntity(view, previous, op) }
   }
@@ -175,15 +186,33 @@ export class OfflineClient {
         if (op.status === 'conflict' || resources.some(resource => blocked.has(resource))) {
           resources.forEach(resource => blocked.add(resource)); continue
         }
-        const { data, error, status } = await this.supabase.rpc('apply_offline_operation', {
-          p_operation_id: op.id, p_kind: op.kind, p_data: op.data, p_expected: op.expected
-        })
+        const { data, error, status } = op.kind === 'session_reconcile_many'
+          ? await this.supabase.rpc('reconcile_offline_sessions', {
+            p_operation_id: op.id, p_data: op.data, p_expected: op.expected
+          })
+          : await this.supabase.rpc('apply_offline_operation', {
+            p_operation_id: op.id, p_kind: op.kind, p_data: op.data, p_expected: op.expected
+          })
         if (error && (networkFailure(error) || status === 401 || status === 403 || /Accesso negato/i.test(error.message))) throw error
         const conflict = error ? { status: 'conflict', reason: 'constraint', message: error.message } : data
         if (conflict?.status === 'conflict') {
+          const timeConflict = ['transition', 'session_reconcile', 'session_reconcile_many'].includes(op.kind)
+          if (timeConflict) remote = await this.fetchRemote()
           updated = await changeDocument(scope, ownerId, current => {
             const pending = current.operations.find(item => item.id === op.id)
-            if (pending) { pending.status = 'conflict'; pending.conflict = conflict as Record<string, unknown> }
+            if (pending) {
+              pending.status = 'conflict'
+              const local = pending.kind === 'transition'
+                ? current.view.sessions.find(session => session.id === pending.data.new_session_id)
+                : pending.data.local_session as TimeSession
+              pending.conflict = { ...conflict as Record<string, unknown>,
+                ...(local ? { remote_sessions: remote.sessions.filter(session => overlaps(local, session)),
+                  current_id: remote.activities.find(activity => activity.status === 'in_progress' && !activity.legacy_wip)?.id ?? null } : {}) }
+            }
+            if (timeConflict) {
+              current.confirmed = remote
+              current.view = project(remote, current.operations, current.view)
+            }
             return current
           })
           this.document = updated; resources.forEach(resource => blocked.add(resource)); this.notify()
@@ -213,50 +242,60 @@ export class OfflineClient {
 
   conflicts(): SyncOperation[] { return this.document?.operations.filter(item => item.status === 'conflict') ?? [] }
 
-  timeConflict(operationId: string): { local: TimeSession; remote: TimeSession; bothOpen: boolean } | null {
+  timeConflict(operationId: string): { local: TimeSession; remotes: TimeSession[]; bothOpen: boolean } | null {
     const op = this.conflicts().find(item => item.id === operationId)
-    if (!op || !['transition','session_reconcile'].includes(op.kind)) return null
-    const local = op.kind === 'session_reconcile' ? op.data.local_session as TimeSession
+    if (!op || !['transition','session_reconcile','session_reconcile_many'].includes(op.kind)) return null
+    const local = op.kind !== 'transition' ? op.data.local_session as TimeSession
       : this.document?.view.sessions.find(item => item.id === op.data.new_session_id)
-    const remoteValue = op.conflict?.remote as { session?: TimeSession; id?: string } | TimeSession[] | undefined
-    const remote = Array.isArray(remoteValue) ? remoteValue[0]
-      : remoteValue?.session ?? (remoteValue?.id ? remoteValue as TimeSession : undefined)
-    return local && remote ? { local, remote, bothOpen: !local.ended_at && !remote.ended_at } : null
+    const reported = op.conflict?.remote_sessions as TimeSession[] | undefined
+    const remotes = local ? [...(reported ?? this.document?.confirmed.sessions.filter(session => overlaps(local, session)) ?? [])]
+      .sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at) || a.id.localeCompare(b.id)) : []
+    return local && remotes.length ? { local, remotes, bothOpen: !local.ended_at && remotes.some(session => !session.ended_at) } : null
   }
 
-  async resolveTime(operationId: string, allocation: 'remote' | 'local' | 'split_remote_first' | 'split_local_first', cutAt: string | null, keepActivityId: string | null): Promise<void> {
+  async resolveTime(operationId: string, choices: TimeChoice[], keepActivityId: string | null): Promise<void> {
     const scope = this.scope, ownerId = this.ownerId
     if (!scope || !ownerId) throw new Error('Sessione locale non disponibile')
     this.document = await changeDocument(scope, ownerId, current => {
       const op = current.operations.find(item => item.id === operationId)
-      if (!op || !['transition','session_reconcile'].includes(op.kind) || op.status !== 'conflict') throw new Error('Conflitto timer non disponibile')
-      const remoteValue = op.conflict?.remote as { session?: TimeSession; activity?: Activity; id?: string } | TimeSession[] | undefined
-      const remote = Array.isArray(remoteValue) ? remoteValue[0]
-        : remoteValue?.session ?? (remoteValue?.id ? remoteValue as TimeSession : undefined)
-      const local = op.kind === 'session_reconcile' ? op.data.local_session as TimeSession
+      if (!op || !['transition','session_reconcile','session_reconcile_many'].includes(op.kind) || op.status !== 'conflict') throw new Error('Conflitto timer non disponibile')
+      const local = op.kind !== 'transition' ? op.data.local_session as TimeSession
         : current.view.sessions.find(item => item.id === op.data.new_session_id)
-      if (!remote || !local) throw new Error('Sessioni originali non disponibili')
-      if (!['remote','local','split_remote_first','split_local_first'].includes(allocation)) throw new Error('Scelta intervallo non valida')
-      if (allocation.startsWith('split_') && (!cutAt || !Number.isFinite(Date.parse(cutAt)))) throw new Error('Indica il momento del cambio')
-      if (!local.ended_at && !remote.ended_at && !keepActivityId) throw new Error('Scegli l’attività da mantenere In Progress')
-      const currentId = Array.isArray(remoteValue)
-        ? (op.conflict?.current_id as string | null) ?? null
-        : remoteValue?.activity?.id ?? (remote.ended_at ? null : remote.activity_id)
-      const original = structuredClone(op.data)
+      const remotes = op.conflict?.remote_sessions as TimeSession[] | undefined
+      if (!local || !remotes?.length || choices.length !== remotes.length ||
+        new Set(choices.map(choice => choice.remote_session_id)).size !== remotes.length ||
+        choices.some(choice => !remotes.some(session => session.id === choice.remote_session_id))) {
+        throw new Error('Scegli ogni intervallo sovrapposto')
+      }
+      for (const choice of choices) {
+        if (!['remote','local','split_remote_first','split_local_first'].includes(choice.allocation)) throw new Error('Scelta intervallo non valida')
+        const remote = remotes.find(session => session.id === choice.remote_session_id) as TimeSession
+        const start = Math.max(Date.parse(local.started_at), Date.parse(remote.started_at))
+        const end = Math.min(local.ended_at ? Date.parse(local.ended_at) : Date.now(),
+          remote.ended_at ? Date.parse(remote.ended_at) : Date.now())
+        if (choice.allocation.startsWith('split_') && (!choice.cut_at ||
+          Date.parse(choice.cut_at) <= start || Date.parse(choice.cut_at) >= end)) throw new Error('Indica il momento del cambio nel tratto condiviso')
+      }
+      const remoteOpen = remotes.find(session => !session.ended_at)
+      const requiredKeep = !local.ended_at && remoteOpen ? null : !local.ended_at ? local.activity_id : remoteOpen?.activity_id ?? null
+      if (requiredKeep === null && (!local.ended_at && remoteOpen) &&
+        keepActivityId !== local.activity_id && keepActivityId !== remoteOpen.activity_id) throw new Error('Scegli l’attività da mantenere In Progress')
+      if (requiredKeep !== null && keepActivityId !== requiredKeep) throw new Error('Scelta dell’attività corrente non valida')
+      if (requiredKeep === null && !remoteOpen && local.ended_at && keepActivityId !== null) throw new Error('Nessuna attività è ancora in corso')
+      const original = op.data.original_operation ?? structuredClone(op.data)
       const related = current.operations.filter(item => item.id !== op.id && item.kind === 'transition'
         && item.expected.current_session_id === local.id && item.data.activity_id === local.activity_id
         && item.data.status !== 'in_progress')
-      op.kind = 'session_reconcile'
-      op.data = { remote_session_id: remote.id, remote_activity_id: remote.activity_id, local_session: local,
-        allocation, cut_at: cutAt, keep_activity_id: keepActivityId,
-        stop_status: related[0]?.data.status ?? 'todo', original_operation: original }
-      op.expected = { remote_session: remote, current_id: currentId }
+      op.kind = 'session_reconcile_many'
+      op.data = { local_session: local, choices, keep_activity_id: keepActivityId,
+        stop_status: related[0]?.data.status ?? op.data.stop_status ?? 'todo', original_operation: original }
+      op.expected = { remote_sessions: remotes, current_id: op.conflict?.current_id ?? null }
       op.status = 'pending'; delete op.conflict
       for (const later of related) {
         const laterOriginal = { kind: later.kind, data: structuredClone(later.data), expected: structuredClone(later.expected) }
         later.kind = 'resolution_discard'; later.expected = {}
         later.data = { resolution: { kind: 'session_reconcile_followup', local: laterOriginal,
-          remote, choice: { handled_by: op.id } } }
+          remote: remotes, choice: { handled_by: op.id } } }
       }
       return current
     })

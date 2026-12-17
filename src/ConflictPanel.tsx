@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { OfflineClient } from './offline/client'
+import type { OfflineClient, TimeAllocation, TimeChoice } from './offline/client'
 import type { SyncOperation } from './offline/model'
 
 function show(value: unknown): string {
@@ -15,8 +15,8 @@ function customValue(field: string, value: string): unknown {
 function ConflictCard({ op, client, report }: { op: SyncOperation; client: OfflineClient; report: (message: string) => void }) {
   const [choices, setChoices] = useState<Record<string, 'local' | 'remote' | 'custom'>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
-  const [allocation, setAllocation] = useState<'remote' | 'local' | 'split_remote_first' | 'split_local_first' | ''>('')
-  const [cutAt, setCutAt] = useState('')
+  const [allocations, setAllocations] = useState<Record<string, TimeAllocation | ''>>({})
+  const [cuts, setCuts] = useState<Record<string, string>>({})
   const [keep, setKeep] = useState('')
   const [correctedAt, setCorrectedAt] = useState('')
   const [busy, setBusy] = useState(false)
@@ -54,22 +54,33 @@ function ConflictCard({ op, client, report }: { op: SyncOperation; client: Offli
       }}>Attivo locale</button><button disabled={busy} onClick={() => {
         if (window.confirm('Mantenere attivo lo Sprint remoto e conservare quello locale come Draft?')) void run(() => client.resolveSprint(op.id, 'remote'))
       }}>Attivo remoto</button></div>
-    </> : time && ['session_overlap','wip_changed','session_changed'].includes(String(op.conflict?.reason)) ? <>
-      <p>Sessione remota: {time.remote.activity_id}, {new Date(time.remote.started_at).toLocaleString('it-IT')} → {time.remote.ended_at ? new Date(time.remote.ended_at).toLocaleString('it-IT') : 'in corso'}.</p>
+    </> : time && ['session_overlap','wip_changed','session_changed','session_set_changed','other_session_overlap','invalid_split','remote_overlap_invalid'].includes(String(op.conflict?.reason)) ? <>
       <p>Sessione locale: {time.local.activity_id}, {new Date(time.local.started_at).toLocaleString('it-IT')} → {time.local.ended_at ? new Date(time.local.ended_at).toLocaleString('it-IT') : 'in corso'}.</p>
-      <p>I periodi non sovrapposti restano alle rispettive attività. Il tratto condiviso viene attribuito una sola volta dopo la conferma.</p>
-      <label>Attribuisci il periodo sovrapposto<select aria-label="Attribuzione tempo sovrapposto" value={allocation} onChange={event => setAllocation(event.target.value as typeof allocation)}>
-        <option value="">Scegli</option><option value="remote">Attività remota</option><option value="local">Attività locale</option>
-        <option value="split_remote_first">Dividi: remota, poi locale</option><option value="split_local_first">Dividi: locale, poi remota</option>
-      </select></label>
-      {allocation.startsWith('split_') && <label>Momento effettivo del cambio<input aria-label="Momento del cambio" type="datetime-local" value={cutAt} onChange={event => setCutAt(event.target.value)}/></label>}
+      <p>I periodi non sovrapposti restano alle rispettive attività. Scegli per ogni tratto condiviso: nessuna scelta viene applicata senza conferma.</p>
+      {time.remotes.map((remote, index) => <div className="conflict-field" key={remote.id}>
+        <p>Sessione remota {index + 1}: {remote.activity_id}, {new Date(remote.started_at).toLocaleString('it-IT')} → {remote.ended_at ? new Date(remote.ended_at).toLocaleString('it-IT') : 'in corso'}.</p>
+        <label>Attribuisci il periodo sovrapposto<select aria-label={time.remotes.length === 1 ? 'Attribuzione tempo sovrapposto' : `Attribuzione tempo sovrapposto ${index + 1}`}
+          value={allocations[remote.id] ?? ''} onChange={event => setAllocations(previous => ({ ...previous, [remote.id]: event.target.value as TimeAllocation | '' }))}>
+          <option value="">Scegli</option><option value="remote">Attività remota</option><option value="local">Attività locale</option>
+          <option value="split_remote_first">Dividi: remota, poi locale</option><option value="split_local_first">Dividi: locale, poi remota</option>
+        </select></label>
+        {allocations[remote.id]?.startsWith('split_') && <label>Momento effettivo del cambio<input
+          aria-label={time.remotes.length === 1 ? 'Momento del cambio' : `Momento del cambio ${index + 1}`}
+          type="datetime-local" step={1} value={cuts[remote.id] ?? ''}
+          onChange={event => setCuts(previous => ({ ...previous, [remote.id]: event.target.value }))}/></label>}
+      </div>)}
       {time.bothOpen && <label>Attività da mantenere In Progress<select aria-label="Attività In Progress da mantenere" value={keep} onChange={event => setKeep(event.target.value)}>
-        <option value="">Scegli</option><option value={time.remote.activity_id}>Remota</option><option value={time.local.activity_id}>Locale</option>
+        <option value="">Scegli</option><option value={time.remotes.find(session => !session.ended_at)?.activity_id}>Remota</option><option value={time.local.activity_id}>Locale</option>
       </select></label>}
-      <button disabled={busy || !allocation || (allocation.startsWith('split_') && !cutAt) || (time.bothOpen && !keep)} onClick={() => {
+      <button disabled={busy || time.remotes.some(remote => !allocations[remote.id] ||
+        (allocations[remote.id]?.startsWith('split_') && !cuts[remote.id])) || (time.bothOpen && !keep)} onClick={() => {
         if (!window.confirm('Confermare la riconciliazione del tempo e dell’attività corrente? Le sessioni originali resteranno nella traccia delle decisioni.')) return
-        const keepId = time.bothOpen ? keep : !time.remote.ended_at ? time.remote.activity_id : !time.local.ended_at ? time.local.activity_id : null
-        void run(() => client.resolveTime(op.id, allocation as Exclude<typeof allocation, ''>, cutAt ? new Date(cutAt).toISOString() : null, keepId))
+        const remoteOpen = time.remotes.find(session => !session.ended_at)
+        const keepId = time.bothOpen ? keep : remoteOpen?.activity_id ?? (!time.local.ended_at ? time.local.activity_id : null)
+        const choices: TimeChoice[] = time.remotes.map(remote => ({ remote_session_id: remote.id,
+          allocation: allocations[remote.id] as TimeAllocation,
+          cut_at: cuts[remote.id] ? new Date(cuts[remote.id]).toISOString() : null }))
+        void run(() => client.resolveTime(op.id, choices, keepId))
       }}>Conferma riconciliazione</button>
     </> : op.conflict?.reason === 'invalid_time' ? <>
       <p>L’orario registrato non è coerente con le sessioni confermate: {show(op.data.at)}. La modifica resta in attesa.</p>
@@ -77,7 +88,7 @@ function ConflictCard({ op, client, report }: { op: SyncOperation; client: Offli
       <button disabled={busy || !correctedAt} onClick={() => {
         if (window.confirm('Confermare l’orario effettivo? La correzione sarà registrata.')) void run(() => client.resolveClock(op.id, new Date(correctedAt).toISOString()))
       }}>Conferma orario</button>
-    </> : ['session_overlap','wip_changed','other_session_overlap'].includes(String(op.conflict?.reason)) ? <>
+    </> : ['session_overlap','wip_changed','session_changed','session_set_changed','other_session_overlap','invalid_split','remote_overlap_invalid'].includes(String(op.conflict?.reason)) ? <>
       <p>Le sessioni originali non sono ancora disponibili per una riconciliazione sicura. La modifica resta in attesa; ricarica online per aggiornare i dati.</p>
     </> : <>
       <p>Locale: {show(op.data)}. Remoto: {show(op.conflict?.remote)}. Motivo: {show(op.conflict?.reason)}.</p>

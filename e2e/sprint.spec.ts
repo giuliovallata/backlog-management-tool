@@ -10,6 +10,7 @@ const links = [{ sprint_id: 's', activity_id: 'a', owner_id: userId, added_at: '
 async function openBoard(page: Page, withSprint = true) {
   const state = { activities: [{ ...activity }], sprints: withSprint ? [{ ...sprint }] : [] as Array<typeof sprint>,
     links: withSprint ? [...links] : [] as typeof links, savedPoints: null as number | null,
+    sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
     injectTimeConflict: false, timeResolution: null as Record<string, unknown> | null,
     dropReplyAfterApply: false, injectSprintConflict: false }
@@ -22,15 +23,25 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/activities') return json(state.activities)
     if (url.pathname === '/rest/v1/sprints') return json(state.sprints)
     if (url.pathname === '/rest/v1/sprint_activities') return json(state.links)
+    if (url.pathname === '/rest/v1/time_sessions') return json(state.sessions)
+    if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
+      const input = route.request().postDataJSON()
+      state.timeResolution = input
+      state.receipts.add(input.p_operation_id)
+      return json({ status: 'applied' })
+    }
     if (url.pathname === '/rest/v1/rpc/apply_offline_operation') {
       const input = route.request().postDataJSON()
       if (state.receipts.has(input.p_operation_id)) return json({ status: 'applied' })
       if (input.p_kind === 'transition' && state.injectTimeConflict) {
         state.injectTimeConflict = false
+        const remoteSession = { id: 'remote-session', owner_id: userId, activity_id: 'remote-task', sprint_id: null,
+          started_at: new Date(Date.now() - (state.sessions.length ? 100 : 60000)).toISOString(), ended_at: null }
+        state.sessions.push(remoteSession)
+        state.activities.push({ ...activity, id: 'remote-task', title: 'Attività remota', status: 'in_progress' })
         return json({ status: 'conflict', reason: 'wip_changed', remote: {
           activity: { id: 'remote-task', title: 'Attività remota' },
-          session: { id: 'remote-session', owner_id: userId, activity_id: 'remote-task', sprint_id: null,
-            started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null }
+          session: remoteSession
         } })
       }
       if (input.p_kind === 'session_reconcile') state.timeResolution = input
@@ -66,7 +77,6 @@ async function openBoard(page: Page, withSprint = true) {
       if (state.dropReplyAfterApply) { state.dropReplyAfterApply = false; return route.abort('failed') }
       return json({ status: 'applied' })
     }
-    if (url.pathname === '/rest/v1/time_sessions') return json([])
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' })
   })
   await page.goto('/')
@@ -189,11 +199,43 @@ test('due timer offline richiedono attribuzione del tempo e scelta del WIP', asy
   await page.getByLabel('Attività In Progress da mantenere').selectOption('a')
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Conferma riconciliazione' }).click()
-  await expect.poll(() => state.timeResolution?.p_kind).toBe('session_reconcile')
-  const resolution = state.timeResolution?.p_data as { allocation: string; keep_activity_id: string }
-  expect(resolution.allocation).toBe('remote')
+  await expect.poll(() => state.timeResolution?.p_operation_id).toBeTruthy()
+  const resolution = state.timeResolution?.p_data as { choices: Array<{ allocation: string }>; keep_activity_id: string }
+  expect(resolution.choices[0].allocation).toBe('remote')
   expect(resolution.keep_activity_id).toBe('a')
   await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toHaveCount(0)
+})
+
+test('tre sovrapposizioni richiedono tre scelte prima della riconciliazione', async ({ page, context }) => {
+  const state = await openBoard(page)
+  await context.setOffline(true)
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.locator('.card').filter({ hasText: 'Story pianificata' }).getByRole('button', { name: 'Apri' }).click()
+  await page.getByLabel('Stato').selectOption('in_progress')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  const now = Date.now()
+  state.sessions.push(
+    { id: 'remote-early', owner_id: userId, activity_id: 'remote-early-task', sprint_id: null,
+      started_at: new Date(now - 2000).toISOString(), ended_at: new Date(now + 300).toISOString() },
+    { id: 'remote-middle', owner_id: userId, activity_id: 'remote-middle-task', sprint_id: null,
+      started_at: new Date(now + 400).toISOString(), ended_at: new Date(now + 600).toISOString() }
+  )
+  state.injectTimeConflict = true
+  await page.waitForTimeout(1200)
+  await context.setOffline(false)
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  await expect(page.getByLabel('Attribuzione tempo sovrapposto 3')).toBeVisible()
+  await page.getByLabel('Attribuzione tempo sovrapposto 1').selectOption('remote')
+  await page.getByLabel('Attribuzione tempo sovrapposto 2').selectOption('local')
+  await page.getByLabel('Attribuzione tempo sovrapposto 3').selectOption('remote')
+  await page.getByLabel('Attività In Progress da mantenere').selectOption('a')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Conferma riconciliazione' }).click()
+  await expect.poll(() => state.timeResolution?.p_operation_id).toBeTruthy()
+  const resolution = state.timeResolution?.p_data as { choices: Array<{ remote_session_id: string; allocation: string }>; keep_activity_id: string }
+  expect(resolution.choices.map(choice => choice.allocation)).toEqual(['remote', 'local', 'remote'])
+  expect(new Set(resolution.choices.map(choice => choice.remote_session_id)).size).toBe(3)
+  expect(resolution.keep_activity_id).toBe('a')
 })
 
 test('risposta persa dopo il commit ritenta con lo stesso ID senza duplicare', async ({ page }) => {
