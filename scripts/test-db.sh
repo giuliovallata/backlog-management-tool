@@ -36,6 +36,8 @@ apply_sql_file increment02test supabase/migrations/20260101000002_sprints.sql
 apply_sql_file increment02test supabase/migrations/20260101000003_sprint_work.sql
 apply_sql_file increment02test supabase/tests/increment_02.sql
 apply_sql_file increment02test supabase/tests/security_increment_02.sql
+apply_sql_file increment02test supabase/migrations/20260101000004_offline_sync.sql
+apply_sql_file increment02test supabase/tests/increment_03.sql
 
 for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
   supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
@@ -43,6 +45,9 @@ for file in supabase/tests/bootstrap_local.sql supabase/migrations/2026010100000
   supabase/tests/legacy_after.sql; do
   apply_sql_file increment02legacy "$file"
 done
+apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_before.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000004_offline_sync.sql
+apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_after.sql
 
 apply_sql_file increment02test supabase/tests/concurrency_fixture.sql
 run_transition() {
@@ -62,6 +67,28 @@ if [ "$counts" != '1|1' ]; then echo "WIP/sessioni concorrenti non validi: $coun
 if ! (grep -q 'changed' "$output_a" && grep -q 'requires_confirmation' "$output_b") &&
    ! (grep -q 'changed' "$output_b" && grep -q 'requires_confirmation' "$output_a"); then
   echo 'La seconda transizione non ha richiesto conferma' >&2
+  exit 1
+fi
+apply_sql_file increment02test supabase/tests/increment_03_concurrency_fixture.sql
+run_offline_transition() {
+  local activity_id="$1"
+  local operation_id="$2"
+  local session_id="$3"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000071',false); select public.apply_offline_operation('$operation_id','transition',jsonb_build_object('activity_id','$activity_id','status','in_progress','at',clock_timestamp(),'new_session_id','$session_id'),jsonb_build_object('target_version',1,'current_id',null,'current_session_id',null,'sprint_id',null));"
+}
+run_offline_transition '30000000-0000-0000-0000-000000000071' '40000000-0000-0000-0000-000000000071' '50000000-0000-0000-0000-000000000071' > "$output_a" &
+first_pid=$!
+run_offline_transition '30000000-0000-0000-0000-000000000072' '40000000-0000-0000-0000-000000000072' '50000000-0000-0000-0000-000000000072' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.activities where owner_id='00000000-0000-0000-0000-000000000071' and status='in_progress'),(select count(*) from public.time_sessions where owner_id='00000000-0000-0000-0000-000000000071' and ended_at is null),(select count(*) from public.sync_receipts where owner_id='00000000-0000-0000-0000-000000000071');")"
+if [ "$counts" != '1|1|1' ]; then echo "Offline WIP/sessioni concorrenti non validi: $counts" >&2; exit 1; fi
+if ! (grep -q 'applied' "$output_a" && grep -q 'wip_changed' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'wip_changed' "$output_a"); then
+  echo 'La seconda transizione offline non ha segnalato il conflitto' >&2
   exit 1
 fi
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

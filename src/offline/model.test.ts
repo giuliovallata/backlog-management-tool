@@ -1,0 +1,66 @@
+import { describe, expect, it } from 'vitest'
+import { applyOperation, emptySnapshot, makeOperation, type Snapshot } from './model'
+import type { Activity } from '../domain'
+
+const owner = '00000000-0000-0000-0000-000000000071'
+const story: Activity = {
+  id: 'a', owner_id: owner, title: 'Story', description: '', type: 'story', parent_id: null,
+  priority: 'high', rank: 1024, status: 'todo', estimate_points: 5, estimate_minutes: null,
+  due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1
+}
+const task: Activity = { ...story, id: 'b', title: 'Task', type: 'task', priority: 'medium',
+  estimate_points: null, estimate_minutes: 60 }
+
+describe('proiezione locale offline', () => {
+  it('mantiene identità e parentela delle attività create prima della sincronizzazione', () => {
+    let snapshot = emptySnapshot()
+    const createStory = makeOperation(snapshot, 'activity_create', { id: 'local-story', owner_id: owner,
+      fields: { title: 'Nuova Story', description: '', type: 'story', parent_id: null,
+        priority: 'high', status: 'todo', estimate_points: 5, estimate_minutes: null, due_date: null } }, 'op-1')
+    snapshot = applyOperation(snapshot, createStory)
+    const createSubtask = makeOperation(snapshot, 'activity_create', { id: 'local-subtask', owner_id: owner,
+      fields: { title: 'Subtask', description: '', type: 'subtask', parent_id: 'local-story',
+        priority: 'medium', status: 'todo', estimate_points: null, estimate_minutes: 30, due_date: null } }, 'op-2')
+    snapshot = applyOperation(snapshot, createSubtask)
+    expect(snapshot.activities.map(item => item.id)).toEqual(['local-story', 'local-subtask'])
+    expect(snapshot.activities[1].parent_id).toBe('local-story')
+    expect(createStory.id).not.toBe(createSubtask.id)
+  })
+
+  it('applica WIP 1, sessioni e chiusura Sprint con timestamp registrati', () => {
+    let snapshot: Snapshot = { activities: [story, task], sprints: [{ id: 's', owner_id: owner,
+      starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null, capacity_minutes: 480,
+      capacity_sp: 8, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', sync_version: 1,
+      lifecycle_state: 'active' }], links: [], sessions: [] }
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_add', { sprint_id: 's', activity_id: 'a' }, 'op-1'))
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_add', { sprint_id: 's', activity_id: 'b' }, 'op-2'))
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
+      activity_id: 'a', status: 'in_progress', at: '2026-03-02T10:00:00Z', new_session_id: 'session-a'
+    }, 'op-3'))
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
+      activity_id: 'b', status: 'in_progress', at: '2026-03-02T10:30:00Z', new_session_id: 'session-b'
+    }, 'op-4'))
+    expect(snapshot.activities.filter(item => item.status === 'in_progress').map(item => item.id)).toEqual(['b'])
+    expect(snapshot.sessions.find(item => item.id === 'session-a')?.ended_at).toBe('2026-03-02T10:30:00Z')
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'op-5'))
+    expect(snapshot.sessions.find(item => item.id === 'session-b')?.ended_at).toBe('2026-03-02T11:00:00Z')
+    expect(snapshot.sprints[0].closed_metrics?.actual_seconds).toBe(3600)
+    expect(snapshot.sprints[0].closed_metrics?.planned_sp).toBe(5)
+    expect(snapshot.sprints[0].lifecycle_state).toBe('closed')
+  })
+
+  it('conserva uno Sprint concorrente come Draft senza perdere le associazioni', () => {
+    const base: Snapshot = { activities: [story], sprints: [{ id: 'remote', owner_id: owner,
+      starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null, capacity_minutes: 480,
+      capacity_sp: 8, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', lifecycle_state: 'active' }],
+      links: [], sessions: [] }
+    const draft = applyOperation(base, makeOperation(base, 'sprint_create_draft', { id: 'local', owner_id: owner,
+      fields: { starts_on: '2026-03-09', ends_on: '2026-03-15', goal: null, capacity_minutes: 240, capacity_sp: 4 }
+    }, 'op-1'))
+    const withStory = applyOperation(draft, makeOperation(draft, 'sprint_add_draft', {
+      sprint_id: 'local', activity_id: 'a'
+    }, 'op-2'))
+    expect(withStory.sprints.map(item => item.lifecycle_state)).toEqual(['active', 'draft'])
+    expect(withStory.links).toHaveLength(1)
+  })
+})

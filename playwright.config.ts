@@ -8,7 +8,7 @@ export default defineConfig({
     launchOptions: process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {}
   },
   webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock',
+    command: 'npm run build && npm run preview -- --host 127.0.0.1 --port 4174 --strictPort --bypass-lock',
     url: 'http://127.0.0.1:4174',
     reuseExistingServer: true,
     env: { VITE_SUPABASE_URL: 'https://example.supabase.co', VITE_SUPABASE_ANON_KEY: 'public-test-placeholder' }

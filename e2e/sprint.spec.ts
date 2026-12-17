@@ -3,33 +3,68 @@ import { expect, test, type Page } from '@playwright/test'
 const userId = '00000000-0000-0000-0000-000000000041'
 const user = { id: userId, email: 'owner@example.test', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' }
 const token = `${Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.signature`
-const sprint = { id: 's', owner_id: userId, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: 'Obiettivo settimanale', capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '' }
-const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: '', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '' }
+const sprint = { id: 's', owner_id: userId, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: 'Obiettivo settimanale', capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', sync_version: 1, lifecycle_state: 'active' as 'active' | 'draft' | 'closed' }
+const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: '', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1 }
 const links = [{ sprint_id: 's', activity_id: 'a', owner_id: userId, added_at: '', closed_snapshot: null }]
 
-async function openBoard(page: Page) {
-  const state = { activities: [{ ...activity }], links: [...links], savedPoints: null as number | null }
+async function openBoard(page: Page, withSprint = true) {
+  const state = { activities: [{ ...activity }], sprints: withSprint ? [{ ...sprint }] : [] as Array<typeof sprint>,
+    links: withSprint ? [...links] : [] as typeof links, savedPoints: null as number | null,
+    receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
+    injectTimeConflict: false, timeResolution: null as Record<string, unknown> | null,
+    dropReplyAfterApply: false, injectSprintConflict: false }
   await page.route('https://example.supabase.co/**', async route => {
     const url = new URL(route.request().url())
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } })
     if (url.pathname === '/auth/v1/token') return json({ access_token: token, refresh_token: 'test-refresh', token_type: 'bearer', expires_in: 3600, user })
     if (url.pathname === '/auth/v1/user') return json(user)
     if (url.pathname === '/rest/v1/rpc/is_authorized') return json(true)
-    if (url.pathname === '/rest/v1/activities') {
-      if (route.request().method() === 'POST') {
-        const input = route.request().postDataJSON()
-        state.savedPoints = input.estimate_points
-        state.activities.push({ ...activity, ...input, id: 'new-story', rank: 2048 })
-        return json({ id: 'new-story' })
-      }
-      return json(state.activities)
-    }
-    if (url.pathname === '/rest/v1/sprints') return json([sprint])
+    if (url.pathname === '/rest/v1/activities') return json(state.activities)
+    if (url.pathname === '/rest/v1/sprints') return json(state.sprints)
     if (url.pathname === '/rest/v1/sprint_activities') return json(state.links)
-    if (url.pathname === '/rest/v1/rpc/add_sprint_activity') {
+    if (url.pathname === '/rest/v1/rpc/apply_offline_operation') {
       const input = route.request().postDataJSON()
-      state.links.push({ sprint_id: input.p_sprint_id, activity_id: input.p_activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
-      return json(null)
+      if (state.receipts.has(input.p_operation_id)) return json({ status: 'applied' })
+      if (input.p_kind === 'transition' && state.injectTimeConflict) {
+        state.injectTimeConflict = false
+        return json({ status: 'conflict', reason: 'wip_changed', remote: {
+          activity: { id: 'remote-task', title: 'Attività remota' },
+          session: { id: 'remote-session', owner_id: userId, activity_id: 'remote-task', sprint_id: null,
+            started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null }
+        } })
+      }
+      if (input.p_kind === 'session_reconcile') state.timeResolution = input
+      if (input.p_kind === 'sprint_create' && state.injectSprintConflict) {
+        state.injectSprintConflict = false
+        const remote = { ...sprint, id: 'remote-sprint', goal: 'Sprint remoto' }
+        state.sprints.push(remote)
+        return json({ status: 'conflict', reason: 'active_sprint_exists', remote })
+      }
+      if (input.p_kind === 'sprint_create_draft' || input.p_kind === 'sprint_choose_active') {
+        if (input.p_kind === 'sprint_choose_active') state.sprints.forEach(item => { if (item.lifecycle_state === 'active') item.lifecycle_state = 'draft' })
+        state.sprints.push({ ...sprint, ...input.p_data.fields, id: input.p_data.id,
+          lifecycle_state: input.p_kind === 'sprint_create_draft' ? 'draft' : 'active' })
+      }
+      if (input.p_kind === 'activity_create') {
+        state.savedPoints = input.p_data.fields.estimate_points
+        state.activities.push({ ...activity, ...input.p_data.fields, id: input.p_data.id, rank: 2048 })
+      }
+      if (input.p_kind === 'activity_update') {
+        const target = state.activities.find(item => item.id === input.p_data.id)
+        if (state.injectFieldConflict && target) {
+          state.injectFieldConflict = false
+          target.title = 'Titolo remoto'
+          return json({ status: 'conflict', reason: 'field_conflict', fields: {
+            title: { base: input.p_expected.fields.title, local: input.p_data.fields.title, remote: target.title }
+          }, remote: target })
+        }
+        if (target) Object.assign(target, input.p_data.fields)
+        if (input.p_data.resolution) state.resolutions += 1
+      }
+      if (input.p_kind === 'sprint_add') state.links.push({ sprint_id: input.p_data.sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
+      state.receipts.add(input.p_operation_id)
+      if (state.dropReplyAfterApply) { state.dropReplyAfterApply = false; return route.abort('failed') }
+      return json({ status: 'applied' })
     }
     if (url.pathname === '/rest/v1/time_sessions') return json([])
     return route.fulfill({ status: 404, contentType: 'application/json', body: '{}' })
@@ -38,7 +73,7 @@ async function openBoard(page: Page) {
   await page.getByLabel('Email').fill('owner@example.test')
   await page.getByLabel('Password').fill('test-password')
   await page.getByRole('button', { name: 'Accedi' }).click()
-  await expect(page.getByRole('heading', { name: 'Obiettivo settimanale' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: withSprint ? 'Obiettivo settimanale' : 'Sprint', exact: true })).toBeVisible()
   return state
 }
 
@@ -75,14 +110,16 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await expect(points).toHaveValue('5')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Story da 5 SP' })).toBeVisible()
-  expect(state.savedPoints).toBe(5)
+  await expect.poll(() => state.savedPoints).toBe(5)
   await page.getByRole('button', { name: 'Sprint', exact: true }).click()
-  await page.getByLabel('Attività da aggiungere').selectOption('new-story')
+  const newStoryId = state.activities.find(item => item.title === 'Story da 5 SP')?.id
+  await page.getByLabel('Attività da aggiungere').selectOption(newStoryId ?? '')
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Aggiungi', exact: true }).click()
   await expect(page.getByRole('heading', { name: 'Story da 5 SP' })).toBeVisible()
   await expect(page.getByText('SP pianificati').locator('..')).toContainText('8')
-  expect(state.activities.find(item => item.id === 'new-story')?.estimate_points).toBe(5)
+  await expect.poll(() => state.links.some(link => link.activity_id === newStoryId)).toBe(true)
+  expect(state.activities.find(item => item.id === newStoryId)?.estimate_points).toBe(5)
   await page.locator('.kanban-card').filter({ hasText: 'Story da 5 SP' }).getByRole('button', { name: 'Apri' }).click()
   await expect(page.getByLabel('Stima (SP)')).toHaveValue('5')
   await page.getByRole('button', { name: 'Chiudi', exact: true }).click()
@@ -90,4 +127,121 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await expect(page.getByText('SP pianificati').locator('..')).toContainText('8')
   await page.locator('.kanban-card').filter({ hasText: 'Story da 5 SP' }).getByRole('button', { name: 'Apri' }).click()
   await expect(page.getByLabel('Stima (SP)')).toHaveValue('5')
+})
+
+test('creazione offline persiste alla riapertura e si sincronizza una volta', async ({ page, context }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await openBoard(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Obiettivo settimanale' })).toBeVisible()
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.getByRole('status')).toContainText('Offline')
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.getByRole('button', { name: /Nuova attività/ }).click()
+  await page.getByLabel('Titolo *').fill('Story salvata offline')
+  await page.getByLabel('Stima (SP)').fill('5')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
+  await expect(page.getByRole('status')).toContainText('1 in attesa')
+  expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
+  await context.setOffline(false)
+  await expect.poll(() => state.activities.filter(item => item.title === 'Story salvata offline').length).toBe(1)
+  await expect(page.getByRole('status')).not.toContainText('in attesa')
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
+  expect(state.activities.filter(item => item.title === 'Story salvata offline')).toHaveLength(1)
+})
+
+test('conflitto sullo stesso campo mostra tre valori e applica una scelta confermata', async ({ page }) => {
+  const state = await openBoard(page)
+  state.injectFieldConflict = true
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.locator('.card').filter({ hasText: 'Story pianificata' }).getByRole('button', { name: 'Apri' }).click()
+  await page.getByLabel('Titolo *').fill('Titolo locale')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  await expect(page.getByText('Originale: Story pianificata · Locale: Titolo locale · Remoto: Titolo remoto')).toBeVisible()
+  await page.getByLabel('Risoluzione title').selectOption('custom')
+  await page.getByLabel('Nuovo valore per title').fill('Titolo concordato')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Conferma i campi' }).click()
+  await expect.poll(() => state.activities[0].title).toBe('Titolo concordato')
+  await expect.poll(() => state.resolutions).toBe(1)
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toHaveCount(0)
+})
+
+test('due timer offline richiedono attribuzione del tempo e scelta del WIP', async ({ page }) => {
+  const state = await openBoard(page)
+  state.injectTimeConflict = true
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.locator('.card').filter({ hasText: 'Story pianificata' }).getByRole('button', { name: 'Apri' }).click()
+  await page.getByLabel('Stato').selectOption('in_progress')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  await expect(page.getByLabel('Attribuzione tempo sovrapposto')).toBeVisible()
+  await page.getByLabel('Attribuzione tempo sovrapposto').selectOption('remote')
+  await page.getByLabel('Attività In Progress da mantenere').selectOption('a')
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Conferma riconciliazione' }).click()
+  await expect.poll(() => state.timeResolution?.p_kind).toBe('session_reconcile')
+  const resolution = state.timeResolution?.p_data as { allocation: string; keep_activity_id: string }
+  expect(resolution.allocation).toBe('remote')
+  expect(resolution.keep_activity_id).toBe('a')
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toHaveCount(0)
+})
+
+test('risposta persa dopo il commit ritenta con lo stesso ID senza duplicare', async ({ page }) => {
+  const state = await openBoard(page)
+  state.dropReplyAfterApply = true
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.getByRole('button', { name: /Nuova attività/ }).click()
+  await page.getByLabel('Titolo *').fill('Story con risposta persa')
+  await page.getByRole('button', { name: 'Salva' }).click()
+  await expect(page.getByRole('status')).toContainText('1 in attesa')
+  await expect.poll(() => state.activities.filter(item => item.title === 'Story con risposta persa').length).toBe(1)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(page.getByRole('status')).not.toContainText('in attesa')
+  expect(state.activities.filter(item => item.title === 'Story con risposta persa')).toHaveLength(1)
+  expect(state.receipts.size).toBe(1)
+})
+
+test('due Sprint creati offline conservano la proposta non scelta come Draft', async ({ page, context }) => {
+  const state = await openBoard(page, false)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByLabel('Goal (facoltativo)').fill('Sprint locale')
+  await page.getByLabel('Ore disponibili').fill('8')
+  await page.getByLabel('Capacità SP').fill('5')
+  await page.getByRole('button', { name: 'Crea Sprint' }).click()
+  await expect(page.getByRole('heading', { name: 'Sprint locale' })).toBeVisible()
+  state.injectSprintConflict = true
+  await context.setOffline(false)
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  page.once('dialog', dialog => dialog.accept())
+  await page.getByRole('button', { name: 'Attivo remoto' }).click()
+  await expect(page.getByRole('heading', { name: 'Sprint remoto' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Sprint locale' })).toBeVisible()
+  expect(state.sprints.filter(item => item.lifecycle_state === 'active')).toHaveLength(1)
+  expect(state.sprints.filter(item => item.lifecycle_state === 'draft')).toHaveLength(1)
+})
+
+test('logout locale impedisce di riaprire i dati offline senza sessione', async ({ page, context }) => {
+  await openBoard(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await page.getByRole('button', { name: 'Esci' }).click()
+  await expect(page.getByRole('heading', { name: 'Accedi' })).toBeVisible()
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Accedi' })).toBeVisible()
+  await expect(page.getByText('Per il primo accesso o una sessione scaduta serve la connessione.')).toBeVisible()
+  await expect(page.getByText('Story pianificata')).toHaveCount(0)
 })

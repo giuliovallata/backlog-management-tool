@@ -3,13 +3,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 const fakeUser = { id: 'user-1', email: 'owner@example.test' }
-const { signIn, signOut, rpc, list, save, remove, reorder, sprintList, linkList, sessionList, transition, regularize, unsubscribe } = vi.hoisted(() => ({
+const { signIn, signOut, rpc, list, save, remove, reorder, sprintList, linkList, sessionList, transition, regularize, unsubscribe, offlineOpen, offlineSync, offlineLock } = vi.hoisted(() => ({
   signIn: vi.fn(), signOut: vi.fn(), rpc: vi.fn(), list: vi.fn(), save: vi.fn(), remove: vi.fn(), reorder: vi.fn(),
-  sprintList: vi.fn(), linkList: vi.fn(), sessionList: vi.fn(), transition: vi.fn(), regularize: vi.fn(), unsubscribe: vi.fn()
+  sprintList: vi.fn(), linkList: vi.fn(), sessionList: vi.fn(), transition: vi.fn(), regularize: vi.fn(), unsubscribe: vi.fn(),
+  offlineOpen: vi.fn(), offlineSync: vi.fn(), offlineLock: vi.fn()
 }))
 vi.mock('./api', () => ({
   configured: true,
-  supabase: { auth: { getUser: () => Promise.resolve({ data: { user: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe } } }), signInWithPassword: signIn, signOut }, rpc },
+  supabase: { auth: { getSession: () => Promise.resolve({ data: { session: null } }), onAuthStateChange: () => ({ data: { subscription: { unsubscribe } } }), signInWithPassword: signIn, signOut }, rpc },
+  offlineClient: { open: offlineOpen, sync: offlineSync, lock: offlineLock, pendingCount: () => 0,
+    conflicts: () => [],
+    status: () => ({ phase: 'online', pending: 0, conflicts: 0, lastSyncAt: null, message: null, initialized: true }),
+    subscribe: () => () => undefined },
   listActivities: list, saveActivity: save, deleteActivity: remove, reorderActivities: reorder,
   listSprints: sprintList, listSprintActivities: linkList, listSessions: sessionList,
   transitionActivity: transition, regularizeLegacyWip: regularize
@@ -22,6 +27,8 @@ describe('accesso e creazione', () => {
     signIn.mockResolvedValue({ data: { user: fakeUser }, error: null })
     signOut.mockResolvedValue({ error: null })
     rpc.mockResolvedValue({ data: true, error: null })
+    offlineOpen.mockImplementation(async () => { const result = await rpc(); if (!result.data) throw new Error('Questo account non è autorizzato.') })
+    offlineSync.mockResolvedValue(undefined)
     list.mockResolvedValue([])
     sprintList.mockResolvedValue([])
     linkList.mockResolvedValue([])

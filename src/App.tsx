@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
+import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, offlineClient, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
+import type { SyncStatus } from './offline/client'
 import { formatHours, formatStoryPoints, movedIds, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
+import ConflictPanel from './ConflictPanel'
 import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
@@ -90,8 +92,15 @@ export default function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [loginBusy, setLoginBusy] = useState(false)
+  const [onlineHint, setOnlineHint] = useState(() => navigator.onLine)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => offlineClient?.status() ?? { phase: 'locked', pending: 0, conflicts: 0, lastSyncAt: null, message: null, initialized: false })
   const refreshSequence = useRef(0)
+  useEffect(() => {
+    const update = () => setOnlineHint(navigator.onLine)
+    window.addEventListener('online', update); window.addEventListener('offline', update)
+    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [])
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
@@ -100,29 +109,50 @@ export default function App() {
     setItems(sortActivities(activities)); setSprints(nextSprints); setLinks(nextLinks); setSessions(nextSessions)
   }, [])
   useEffect(() => {
-    if (!supabase) return
+    if (!supabase || !offlineClient) return
     const client = supabase
+    const local = offlineClient
     let active = true
     async function check(next: User | null) {
       if (!active) return
       if (next) {
-        const { data, error: authError } = await client.rpc('is_authorized')
-        if (!active) return
-        if (authError || !data) { setError('Questo account non è autorizzato.'); await client.auth.signOut(); setUser(null); setItems([]) }
-        else setUser(next)
+        try { await local.open(next.id); if (active) setUser(next) }
+        catch (cause) {
+          const message = cause instanceof Error ? cause.message : 'Accesso non disponibile'
+          if (/non (?:è )?autorizzato/i.test(message)) { await client.auth.signOut({ scope: 'local' }); local.lock() }
+          if (active) setError(message)
+        }
       } else { setUser(null); setItems([]) }
-      setChecking(false)
+      if (active) setChecking(false)
     }
-    void client.auth.getUser().then(({ data }) => check(data.user))
-    const { data: subscription } = client.auth.onAuthStateChange((_event, session) => { if (!session) void check(null) })
+    void client.auth.getSession().then(({ data }) => {
+      const session = data.session
+      void check(session && session.expires_at && session.expires_at * 1000 > Date.now() ? session.user : null)
+    }).catch(() => { if (active) setChecking(false) })
+    const { data: subscription } = client.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') { local.lock(); void check(null) }
+    })
     return () => { active = false; subscription.subscription.unsubscribe() }
   }, [])
   // The fetch resolves asynchronously before it updates the activity list.
   useEffect(() => { if (user) void refresh().catch(cause => setError(cause instanceof Error ? cause.message : 'Caricamento non riuscito')) }, [user, refresh])
   useEffect(() => {
-    if (!user) return
-    const timer = window.setInterval(() => { void refresh().catch(() => undefined) }, 10000)
-    return () => window.clearInterval(timer)
+    if (!user || !offlineClient) return
+    const local = offlineClient
+    const update = () => {
+      const status = local.status()
+      setSyncStatus(status)
+      if (status.phase === 'locked') { setUser(null); setItems([]); local.lock() }
+      else void refresh()
+    }
+    const unsubscribe = local.subscribe(update)
+    update()
+    const reconnect = () => { void local.sync() }
+    const offline = () => { void local.sync() }
+    window.addEventListener('online', reconnect)
+    window.addEventListener('offline', offline)
+    const timer = window.setInterval(reconnect, 10000)
+    return () => { unsubscribe(); window.removeEventListener('online', reconnect); window.removeEventListener('offline', offline); window.clearInterval(timer) }
   }, [user, refresh])
 
   async function login(event: FormEvent) {
@@ -131,9 +161,12 @@ export default function App() {
     const { data, error: loginError } = await supabase.auth.signInWithPassword({ email, password })
     if (loginError) setError('Accesso non riuscito. Controlla email e password.')
     else if (data.user) {
-      const { data: allowed, error: authError } = await supabase.rpc('is_authorized')
-      if (authError || !allowed) { await supabase.auth.signOut(); setError('Questo account non è autorizzato.') }
-      else setUser(data.user)
+      try { await offlineClient?.open(data.user.id); setUser(data.user) }
+      catch (cause) {
+        const message = cause instanceof Error ? cause.message : 'Accesso non disponibile'
+        if (/non (?:è )?autorizzato/i.test(message)) { await supabase.auth.signOut({ scope: 'local' }); offlineClient?.lock() }
+        setError(message)
+      }
     }
     setLoginBusy(false)
   }
@@ -173,11 +206,13 @@ export default function App() {
   }
   if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta le variabili VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY. Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
-  if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p><form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form></div></main>
+  if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form></div></main>
   const visible = items.filter(item => !item.archived_at)
   const stories = visible.filter(item => item.type === 'story')
   const legacy = visible.filter(item => item.legacy_wip)
-  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button className="secondary" onClick={() => { void supabase?.auth.signOut().then(() => { setUser(null); setItems([]) }) }}>Esci</button></header>
+  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]) }) }}>Esci</button></header>
+    <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
+    {offlineClient && <ConflictPanel client={offlineClient} report={setError}/>}
     {error && <div className="global-error error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></div>}
     {legacy.length > 0 && <section className="legacy-banner"><h2>Regolarizza le attività In Progress precedenti</h2><p>Non esistono sessioni per il tempo precedente. Scegli una sola attività da riprendere da ora, oppure fermale tutte. Fino alla conferma non possono partire nuovi timer.</p><div className="legacy-actions"><select aria-label="Attività da riprendere" value={legacyChoice} onChange={event => setLegacyChoice(event.target.value)}><option value="">Ferma tutte, torna a To Do</option>{legacy.map(item => <option key={item.id} value={item.id}>Riprendi {item.title}</option>)}</select><button onClick={() => void regularize()}>Conferma regolarizzazione</button></div></section>}
     {view === 'product' ? <main className="content"><div className="heading"><div><p className="eyebrow">PRODUCT BACKLOG</p><h1>Le tue attività</h1><p>Organizza il lavoro per priorità e apri le schede per modificarlo.</p></div><button onClick={() => setEditor('new')}>+ Nuova attività</button></div>

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { addSprintActivity, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
+import { activateDraft, addSprintActivity, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
 import { formatHours, priorities, priorityLabels, sortActivities, statusLabels, type Activity, type Status } from './domain'
-import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
+import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
 
 function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -71,8 +71,15 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     const timer = window.setInterval(tick, 1000)
     return () => { window.clearTimeout(first); window.clearInterval(timer) }
   }, [sessions])
-  const active = sprints.find(sprint => !sprint.closed_at)
-  const closed = sprints.filter(sprint => sprint.closed_at).sort((a, b) => b.starts_on.localeCompare(a.starts_on) || b.id.localeCompare(a.id))
+  const active = sprints.find(sprint => sprintState(sprint) === 'active')
+  const closed = sprints.filter(sprint => sprintState(sprint) === 'closed').sort((a, b) => b.starts_on.localeCompare(a.starts_on) || b.id.localeCompare(a.id))
+  const drafts = sprints.filter(sprint => sprintState(sprint) === 'draft')
+  const draftList = view === 'sprint' && drafts.length > 0 ? <section className="draft-list"><h2>Sprint Draft</h2>{drafts.map(draft => <article key={draft.id}>
+    <h3>{draft.goal || `${draft.starts_on} → ${draft.ends_on}`}</h3>
+    <p>{draft.starts_on} → {draft.ends_on} · {draft.capacity_minutes} minuti · {draft.capacity_sp} SP</p>
+    <p>Attività pianificate: {links.filter(link => link.sprint_id === draft.id).map(link => activities.find(item => item.id === link.activity_id)?.title ?? link.activity_id).join(', ') || 'nessuna'}</p>
+    {!active && <button onClick={() => void activateDraft(draft.id).then(refresh).catch(cause => report(cause instanceof Error ? cause.message : 'Attivazione non riuscita'))}>Attiva Draft</button>}
+  </article>)}</section> : null
   const sprint = view === 'sprint' ? active : closed.find(item => item.id === chosenHistory) ?? closed[0]
   const entries = sprint ? entriesForSprint(sprint, links, activities) : []
   const metrics = sprint ? sprintMetrics(sprint, entries, sessions, now) : null
@@ -114,7 +121,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     } catch (cause) { report(cause instanceof Error ? cause.message : 'Chiusura non riuscita') }
     finally { setBusy(false) }
   }
-  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/></>}</main>
+  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/>{draftList}</>}</main>
   return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button onClick={() => void finish()} disabled={busy}>Chiudi Sprint</button></div>}</div>
     {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
     {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
@@ -126,6 +133,6 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
       return <article className="kanban-card" key={entry.id}><div className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span></div><h3>{entry.title}</h3>{entry.parent_id && <p>↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</p>}
         <ActivitySessions entry={entry} sessions={shownSessions} activities={activities} now={now} closed={Boolean(sprint.closed_at)}/>
         {!sprint.closed_at && activity && <div className="kanban-actions"><select aria-label={`Stato ${entry.title}`} value={entry.status} onChange={event => void changeStatus(activity, event.target.value as Status)}>{Object.entries(statusLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select><button className="quiet" onClick={() => openActivity(activity)}>Apri</button><button className="quiet danger" onClick={() => void remove(entry)} disabled={busy}>Rimuovi</button></div>}</article>
-    })}</div>)}</section>
+    })}</div>)}</section>{draftList}
   </main>
 }

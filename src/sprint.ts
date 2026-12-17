@@ -3,7 +3,8 @@ import type { Activity, ActivityType, Priority, Status } from './domain'
 export type Sprint = {
   id: string; owner_id: string; starts_on: string; ends_on: string; goal: string | null;
   capacity_minutes: number; capacity_sp: number; closed_at: string | null;
-  closed_metrics: SprintMetrics | null; created_at: string; updated_at: string
+  closed_metrics: SprintMetrics | null; created_at: string; updated_at: string;
+  sync_version?: number; lifecycle_state?: 'active' | 'draft' | 'closed'
 }
 export type SprintInput = Pick<Sprint, 'starts_on' | 'ends_on' | 'goal' | 'capacity_minutes' | 'capacity_sp'>
 export type ActivitySnapshot = Pick<Activity, 'title' | 'type' | 'parent_id' | 'priority' | 'rank' | 'status' | 'estimate_points' | 'estimate_minutes' | 'archived_at'>
@@ -15,6 +16,10 @@ export type SprintMetrics = {
   total_count: number; completed_count: number
 }
 export type SprintEntry = { id: string; title: string; type: ActivityType; parent_id: string | null; priority: Priority; rank: number; status: Status; estimate_points: number | null; estimate_minutes: number | null; archived_at: string | null }
+
+export function sprintState(sprint: Sprint): 'active' | 'draft' | 'closed' {
+  return sprint.lifecycle_state ?? (sprint.closed_at ? 'closed' : 'active')
+}
 
 export function entriesForSprint(sprint: Sprint, links: SprintActivity[], activities: Activity[]): SprintEntry[] {
   const byId = new Map(activities.map(activity => [activity.id, activity]))
@@ -38,12 +43,13 @@ export function storySeconds(storyId: string, activities: Activity[], sessions: 
 export function sprintMetrics(sprint: Sprint, entries: SprintEntry[], sessions: TimeSession[], now = Date.now()): SprintMetrics {
   if (sprint.closed_at && sprint.closed_metrics) return sprint.closed_metrics
   const storyEntries = entries.filter(entry => entry.type === 'story')
+  const sumPoints = (items: SprintEntry[]) => items.reduce((sum, entry) => sum + Math.round((entry.estimate_points ?? 0) * 100), 0) / 100
   return {
     capacity_minutes: sprint.capacity_minutes, capacity_sp: sprint.capacity_sp,
     actual_seconds: sessions.filter(session => session.sprint_id === sprint.id).reduce((sum, session) => sum + sessionSeconds(session, now), 0),
     independent_task_estimate_minutes: entries.filter(entry => entry.type === 'task').reduce((sum, entry) => sum + (entry.estimate_minutes ?? 0), 0),
-    planned_sp: storyEntries.reduce((sum, entry) => sum + (entry.estimate_points ?? 0), 0),
-    completed_sp: storyEntries.filter(entry => entry.status === 'done').reduce((sum, entry) => sum + (entry.estimate_points ?? 0), 0),
+    planned_sp: sumPoints(storyEntries),
+    completed_sp: sumPoints(storyEntries.filter(entry => entry.status === 'done')),
     total_count: entries.length, completed_count: entries.filter(entry => entry.status === 'done').length
   }
 }
