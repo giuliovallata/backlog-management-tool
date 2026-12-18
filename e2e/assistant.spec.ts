@@ -114,14 +114,19 @@ test('voce simulata su viewport Android lascia trascrizione correggibile',async 
   await page.setViewportSize({width:390,height:844})
   await page.addInitScript(() => {
     Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => ({getTracks:() => [{stop:() => undefined}]})}})
-    class FakeRecorder {
-      static isTypeSupported() { return true }
-      state='inactive'; stream: {getTracks:() => Array<{stop:() => void}>}; ondataavailable: ((event:{data:Blob}) => void)|null=null; onstop:(() => void)|null=null
-      constructor(stream:{getTracks:() => Array<{stop:() => void}>}) { this.stream=stream }
-      start() { this.state='recording' }
-      stop() { this.state='inactive'; this.ondataavailable?.({data:new Blob(['audio'],{type:'audio/webm'})}); this.onstop?.() }
+    class FakeAudioContext {
+      sampleRate=16000
+      destination={}
+      createMediaStreamSource() { return {connect:() => undefined,disconnect:() => undefined} }
+      createScriptProcessor() {
+        const samples=new Float32Array(1600)
+        return {onaudioprocess:null as null|((event:{inputBuffer:{getChannelData:() => Float32Array};outputBuffer:{getChannelData:() => Float32Array}}) => void),
+          connect() { this.onaudioprocess?.({inputBuffer:{getChannelData:() => samples},outputBuffer:{getChannelData:() => new Float32Array(1600)}}) },disconnect:() => undefined}
+      }
+      resume() { return Promise.resolve() }
+      close() { return Promise.resolve() }
     }
-    Object.defineProperty(window,'MediaRecorder',{value:FakeRecorder})
+    Object.defineProperty(window,'AudioContext',{value:FakeAudioContext})
   })
   const state=await setup(page)
   await page.getByRole('button',{name:'Assistente AI'}).click()
@@ -139,7 +144,7 @@ test('voce simulata su viewport Android lascia trascrizione correggibile',async 
 test('permesso microfono negato offre fallback testuale senza caricamento',async ({page}) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => { throw new Error('Permesso microfono negato') }}})
-    Object.defineProperty(window,'MediaRecorder',{value:class { static isTypeSupported() { return true } }})
+    Object.defineProperty(window,'AudioContext',{value:class {}})
   })
   const state=await setup(page)
   await page.getByRole('button',{name:'Assistente AI'}).click()
@@ -149,6 +154,47 @@ test('permesso microfono negato offre fallback testuale senza caricamento',async
   await page.getByLabel('Scrivi all’assistente').fill('Mostra lo Sprint')
   await page.getByRole('button',{name:'Invia'}).click()
   await expect.poll(() => state.assistantCalls).toBe(1)
+})
+
+test('acquisizione Web Audio reale genera WAV PCM verificabile',async ({page}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:async () => {
+      const capture=new AudioContext()
+      const tone=capture.createOscillator()
+      const destination=capture.createMediaStreamDestination()
+      tone.connect(destination); tone.start()
+      return destination.stream
+    }}})
+  })
+  await setup(page)
+  let uploaded: Buffer|null=null
+  await page.route('**/api/transcribe',async route => {
+    uploaded=route.request().postDataBuffer()
+    await route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({text:'Trascrizione simulata'})})
+  })
+  await page.getByRole('button',{name:'Assistente AI'}).click()
+  await page.getByRole('button',{name:'Registra voce'}).click()
+  await expect(page.getByRole('button',{name:'Termina registrazione'})).toBeVisible()
+  await page.waitForTimeout(350)
+  await page.getByRole('button',{name:'Termina registrazione'}).click()
+  await expect(page.getByLabel('Scrivi all’assistente')).toHaveValue('Trascrizione simulata')
+  expect(uploaded?.includes(Buffer.from('RIFF'))).toBe(true)
+  expect(uploaded?.includes(Buffer.from('WAVE'))).toBe(true)
+})
+
+test('chiusura durante il permesso microfono non avvia registrazione nascosta',async ({page}) => {
+  await page.addInitScript(() => {
+    ;(window as Window & { stoppedTracks?: number }).stoppedTracks=0
+    Object.defineProperty(navigator,'mediaDevices',{value:{getUserMedia:() => new Promise(resolve => {
+      setTimeout(() => resolve({getTracks:() => [{stop:() => { const state=window as Window & { stoppedTracks:number }; state.stoppedTracks+=1 }}]}),150)
+    })}})
+  })
+  const state=await setup(page)
+  await page.getByRole('button',{name:'Assistente AI'}).click()
+  await page.getByRole('button',{name:'Registra voce'}).click()
+  await page.getByRole('button',{name:'Chiudi assistente'}).click()
+  await expect.poll(() => page.evaluate(() => (window as Window & { stoppedTracks?: number }).stoppedTracks)).toBe(1)
+  expect(state.transcripts).toBe(0)
 })
 
 test('offline e aggiornamento PWA rispettano l’editor e non avviano AI',async ({page,context}) => {

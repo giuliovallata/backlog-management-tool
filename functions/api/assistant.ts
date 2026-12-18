@@ -46,7 +46,9 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
     if (inputBytes>18000) throw new ApiError(413,'Contesto troppo ampio; avvia una nuova conversazione')
     const inputRate = price(env.AI_TEXT_INPUT_USD_PER_MILLION)
     const outputRate = price(env.AI_TEXT_OUTPUT_USD_PER_MILLION)
-    const maxMicrousd = Math.max(1,Math.ceil((inputBytes*2+2000)*inputRate+outputTokens*outputRate))
+    // UTF-8 bytes bound BPE text tokens conservatively; the multiplier and
+    // fixed allowance also cover chat framing and provider accounting drift.
+    const maxMicrousd = Math.max(1,Math.ceil((inputBytes*4+4096)*inputRate+outputTokens*outputRate))
     const id = await reserve(env,user.id,'text',env.AI_TEXT_MODEL as string,maxMicrousd)
     const response = await fetch('https://api.openai.com/v1/chat/completions', { method:'POST', headers: {
       authorization:`Bearer ${env.OPENAI_API_KEY}`,'content-type':'application/json'
@@ -55,7 +57,8 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
     if (!response.ok) throw new ApiError(502,'Provider AI non disponibile; la riserva resta prudenzialmente contabilizzata')
     const data = await response.json() as { choices?: Array<{ message?: { content?: string } }>;
       usage?: { prompt_tokens?: number; completion_tokens?: number } }
-    if (Number.isInteger(data.usage?.prompt_tokens) && Number.isInteger(data.usage?.completion_tokens)) {
+    if (Number.isInteger(data.usage?.prompt_tokens) && (data.usage?.prompt_tokens ?? -1)>=0 &&
+      Number.isInteger(data.usage?.completion_tokens) && (data.usage?.completion_tokens ?? -1)>=0) {
       const actual = Math.ceil((data.usage?.prompt_tokens ?? 0)*inputRate+(data.usage?.completion_tokens ?? 0)*outputRate)
       await settle(env,id,actual)
     }

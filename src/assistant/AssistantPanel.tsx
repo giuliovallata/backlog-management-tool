@@ -4,6 +4,7 @@ import { formatHours, formatStoryPoints, parseQuarterHours, parseStoryPoints, pr
 import type { Snapshot } from '../offline/model'
 import type { SyncStatus } from '../offline/client'
 import { askAssistant, fetchUsage, transcribe } from './client'
+import { encodePcmWav } from './audio'
 import type { AssistantTurn, ChatLine, Proposal, ProposedAction, UsageStatus } from './contracts'
 
 type Props = { open: boolean; onClose: () => void; ownerId: string; snapshot: Snapshot;
@@ -28,12 +29,14 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
   const [audioState,setAudioState] = useState<'idle'|'recording'|'transcribing'>('idle')
   const [outcomes,setOutcomes] = useState<Record<string,string>>({})
   const request = useRef<AbortController|null>(null)
-  const recorder = useRef<MediaRecorder|null>(null)
   const stream = useRef<MediaStream|null>(null)
-  const chunks = useRef<Blob[]>([])
-  const started = useRef(0)
+  const context = useRef<AudioContext|null>(null)
+  const source = useRef<MediaStreamAudioSourceNode|null>(null)
+  const processor = useRef<ScriptProcessorNode|null>(null)
+  const chunks = useRef<Float32Array[]>([])
+  const samples = useRef(0)
+  const captureGeneration = useRef(0)
   const timer = useRef<number|null>(null)
-  const cancelled = useRef(false)
   const applying = useRef(false)
   const progress = useRef<Progress|null>(null)
   const offline = syncStatus.phase==='offline' || !navigator.onLine
@@ -45,49 +48,63 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     void fetchUsage().then(setUsage).catch(() => setUsage(null))
   }, [open,offline])
   useEffect(() => () => {
+    captureGeneration.current++
     request.current?.abort()
     if (timer.current) window.clearTimeout(timer.current)
-    recorder.current?.stream.getTracks().forEach(track => track.stop())
+    source.current?.disconnect(); processor.current?.disconnect()
+    stream.current?.getTracks().forEach(track => track.stop())
+    void context.current?.close()
   }, [])
   const stale = Boolean(proposal?.base.some(base => snapshot.activities.find(item => item.id===base.id)?.sync_version !== base.version ||
     offlineClient?.conflicts().some(op => JSON.stringify(op.data).includes(base.id))))
 
   function stopAudio(cancel: boolean) {
-    cancelled.current = cancel
+    captureGeneration.current++
     if (timer.current) { window.clearTimeout(timer.current); timer.current=null }
-    if (recorder.current?.state==='recording') recorder.current.stop()
+    source.current?.disconnect(); source.current=null
+    if (processor.current) { processor.current.onaudioprocess=null; processor.current.disconnect(); processor.current=null }
     stream.current?.getTracks().forEach(track => track.stop())
-    if (cancel) setAudioState('idle')
+    stream.current=null
+    const rate=context.current?.sampleRate ?? 0
+    void context.current?.close(); context.current=null
+    const recorded=chunks.current; chunks.current=[]; samples.current=0
+    if (cancel) { setAudioState('idle'); return }
+    try {
+      const audio=encodePcmWav(recorded,rate)
+      setAudioState('transcribing')
+      const controller=new AbortController(); request.current=controller
+      void transcribe(audio,controller.signal).then(text => { setInput(text); setError('Trascrizione pronta: puoi correggerla prima di inviarla.') })
+        .catch(cause => setError(cause instanceof Error ? cause.message : 'Trascrizione non riuscita'))
+        .finally(() => { request.current=null; setAudioState('idle') })
+    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Registrazione non valida'); setAudioState('idle') }
   }
   async function startAudio() {
     if (offline || busy) return
+    const generation=++captureGeneration.current
     setError('')
     try {
-      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder==='undefined') throw new Error('Registrazione non disponibile; usa il testo')
-      const media = await navigator.mediaDevices.getUserMedia({ audio:true })
-      const mime = ['audio/webm','audio/ogg','audio/mp4'].find(type => MediaRecorder.isTypeSupported(type))
-      if (!mime) { media.getTracks().forEach(track => track.stop()); throw new Error('Formato audio non supportato; usa il testo') }
-      stream.current=media; chunks.current=[]; cancelled.current=false
-      const next = new MediaRecorder(media,{ mimeType:mime })
-      recorder.current=next
-      next.ondataavailable=event => { if (event.data.size) chunks.current.push(event.data) }
-      next.onstop=() => {
-        media.getTracks().forEach(track => track.stop())
-        if (cancelled.current) { chunks.current=[]; setAudioState('idle'); return }
-        const duration = (performance.now()-started.current)/1000
-        const audio = new Blob(chunks.current,{ type:mime })
-        chunks.current=[]
-        if (!audio.size || audio.size>1_000_000 || duration>20) { setError(!audio.size ? 'Audio vuoto; riprova' : 'Audio oltre 20 secondi o 1 MB; usa il testo'); setAudioState('idle'); return }
-        setAudioState('transcribing')
-        const controller = new AbortController(); request.current=controller
-        void transcribe(audio,duration,controller.signal).then(text => { setInput(text); setError('Trascrizione pronta: puoi correggerla prima di inviarla.') })
-          .catch(cause => setError(cause instanceof Error ? cause.message : 'Trascrizione non riuscita'))
-          .finally(() => { request.current=null; setAudioState('idle') })
+      if (!navigator.mediaDevices?.getUserMedia || !window.AudioContext) throw new Error('Registrazione non disponibile; usa il testo')
+      const media=await navigator.mediaDevices.getUserMedia({ audio:{channelCount:1,echoCancellation:true,noiseSuppression:true} })
+      if (generation!==captureGeneration.current) { media.getTracks().forEach(track => track.stop()); return }
+      stream.current=media
+      const audioContext=new AudioContext(); context.current=audioContext
+      const input=audioContext.createMediaStreamSource(media); source.current=input
+      const capture=audioContext.createScriptProcessor(4096,1,1); processor.current=capture
+      chunks.current=[]; samples.current=0
+      capture.onaudioprocess=event => {
+        const chunk=new Float32Array(event.inputBuffer.getChannelData(0))
+        event.outputBuffer.getChannelData(0).fill(0)
+        chunks.current.push(chunk); samples.current+=chunk.length
+        if (samples.current/audioContext.sampleRate>20) { stopAudio(true); setError('Audio oltre 20 secondi; usa il testo') }
       }
-      started.current=performance.now(); next.start()
+      input.connect(capture); capture.connect(audioContext.destination)
+      await audioContext.resume()
+      if (generation!==captureGeneration.current) return
       setAudioState('recording')
-      timer.current=window.setTimeout(() => stopAudio(false),20000)
-    } catch (cause) { setError(cause instanceof Error ? cause.message : 'Microfono non disponibile'); setAudioState('idle') }
+      timer.current=window.setTimeout(() => stopAudio(false),19500)
+    } catch (cause) {
+      if (generation===captureGeneration.current) { stopAudio(true); setError(cause instanceof Error ? cause.message : 'Microfono non disponibile') }
+    }
   }
   async function send(event: FormEvent) {
     event.preventDefault()
@@ -200,7 +217,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
   if (!open) return null
   return <aside className="assistant-panel" role="complementary" aria-label="Assistente AI">
     <header className="assistant-header"><h2>Assistente AI</h2><div className="actions"><button className="quiet" onClick={newConversation}>Nuova conversazione</button><button className="quiet" aria-label="Chiudi assistente" onClick={() => { stopAudio(true); onClose() }}>✕</button></div></header>
-    {usage && <p className="assistant-usage">Budget {usage.environment}: {money(usage.usedMicrousd)} registrati, {money(usage.reservedMicrousd)} riservati, {money(usage.remainingMicrousd)} disponibili su {money(usage.limitMicrousd)} · {usage.monthUtc} UTC{!usage.enabled && ' · AI non attiva'}</p>}
+    {usage && <p className="assistant-usage">Budget {usage.environment}: {money(usage.usedMicrousd)} registrati, {money(usage.reservedMicrousd)} riservati, {money(usage.remainingMicrousd)} disponibili su {money(usage.limitMicrousd)} · {usage.monthUtc} UTC{usage.blockedByOverrun ? ' · Bloccato per costo superiore alla riserva' : !usage.enabled && ' · AI non attiva'}</p>}
     {offline && <p role="status">Assistente non disponibile offline. Puoi continuare a usare backlog, Sprint e timer manualmente.</p>}
     {budgetBlocked && <p role="status">Assistente non disponibile: configurazione AI disattivata o budget mensile esaurito. Le funzioni manuali restano disponibili.</p>}
     {syncStatus.pending>0 && <p>Hai {syncStatus.pending} modifiche locali in attesa. Le risposte AI usano i dati confermati; controlla i conflitti prima di applicare una proposta.</p>}

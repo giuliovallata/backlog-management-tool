@@ -39,6 +39,7 @@ apply_sql_file increment02test supabase/tests/security_increment_02.sql
 apply_sql_file increment02test supabase/migrations/20260101000004_offline_sync.sql
 apply_sql_file increment02test supabase/migrations/20260101000005_multi_session_reconciliation.sql
 apply_sql_file increment02test supabase/migrations/20260101000006_ai_budget.sql
+apply_sql_file increment02test supabase/migrations/20260101000007_ai_budget_hardening.sql
 apply_sql_file increment02test supabase/tests/increment_03.sql
 apply_sql_file increment02test supabase/tests/bug_003.sql
 apply_sql_file increment02test supabase/tests/increment_04_budget.sql
@@ -53,6 +54,9 @@ apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_before.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000004_offline_sync.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000005_multi_session_reconciliation.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000006_ai_budget.sql
+apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_before.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000007_ai_budget_hardening.sql
+apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_after.sql
 apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_after.sql
 
 apply_sql_file increment02test supabase/tests/concurrency_fixture.sql
@@ -101,7 +105,7 @@ apply_sql_file increment02test supabase/tests/increment_04_concurrency_fixture.s
 run_ai_reservation() {
   local request_id="$1"
   docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
-    "set role service_role; select set_config('request.jwt.claim.role','service_role',false); select public.reserve_ai_usage('$request_id','00000000-0000-0000-0000-000000000094','preview','text','mock',600000);"
+    "set role service_role; select set_config('request.jwt.claims','{\"role\":\"service_role\"}',false); select public.reserve_ai_usage('$request_id','00000000-0000-0000-0000-000000000094','preview','text','mock',600000);"
 }
 run_ai_reservation '40000000-0000-0000-0000-000000000094' > "$output_a" &
 first_pid=$!

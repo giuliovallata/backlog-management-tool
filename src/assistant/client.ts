@@ -22,11 +22,10 @@ export async function askAssistant(text: string, history: ChatLine[], signal?: A
   }, body:JSON.stringify({ text,history }), signal, cache:'no-store' })
   return (await result<{ turn: AssistantTurn }>(response)).turn
 }
-export async function transcribe(audio: Blob, durationSeconds: number, signal?: AbortSignal): Promise<string> {
+export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
   if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')
   const form = new FormData()
-  form.set('audio',audio,'registrazione.'+(audio.type.split('/')[1] ?? 'webm'))
-  form.set('duration_seconds',String(durationSeconds))
+  form.set('audio',audio,'registrazione.wav')
   const response = await fetch('/api/transcribe', { method:'POST',headers:{ authorization:`Bearer ${await token()}` },
     body:form,signal,cache:'no-store' })
   return (await result<{ text:string }>(response)).text
