@@ -9,7 +9,8 @@ export type Activity = {
   id: string; owner_id: string; title: string; description: string; type: ActivityType;
   parent_id: string | null; priority: Priority; rank: number; status: Status;
   estimate_points: number | null; estimate_minutes: number | null; due_date: string | null;
-  created_at: string; updated_at: string; archived_at: string | null; legacy_wip: boolean
+  created_at: string; updated_at: string; archived_at: string | null; legacy_wip: boolean;
+  sync_version?: number
 }
 export type ActivityInput = Pick<Activity, 'title' | 'description' | 'type' | 'parent_id' | 'priority' | 'status' | 'estimate_points' | 'estimate_minutes' | 'due_date'>
 
