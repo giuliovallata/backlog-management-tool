@@ -1,0 +1,147 @@
+import { parseQuarterHours, parseStoryPoints, priorities, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
+import type { Snapshot } from '../offline/model'
+import { answerQuery } from './consult'
+
+export type ProposedCreate = { kind: 'create'; root: ActivityInput; children: ActivityInput[] }
+export type ProposedUpdate = { kind: 'update'; activityId: string; fields: Partial<ActivityInput> }
+export type ProposedStatus = { kind: 'status'; activityId: string; status: Status }
+export type ProposedAction = ProposedCreate | ProposedUpdate | ProposedStatus
+export type Proposal = { id: string; action: ProposedAction; base: { id: string; version: number }[]; createdAt: string }
+export type AssistantTurn = { kind: 'message' | 'question' | 'answer' | 'suggestion'; text: string; proposal?: never }
+  | { kind: 'proposal'; text: string; proposal: Proposal }
+export type ChatLine = { role: 'user' | 'assistant'; text: string }
+export type UsageStatus = { environment: 'preview' | 'production'; limitMicrousd: number; usedMicrousd: number;
+  reservedMicrousd: number; remainingMicrousd: number; enabled: boolean; monthUtc: string }
+
+const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+const str = (value: unknown, max: number): string | null => typeof value === 'string' && value.trim().length > 0 && value.length <= max ? value.trim() : null
+const optional = (value: unknown, max: number): string => typeof value === 'string' && value.length <= max ? value.trim() : ''
+const validDate = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(`${value}T00:00:00Z`)) && new Date(`${value}T00:00:00Z`).toISOString().slice(0,10) === value
+function criteriaDescription(description: string, value: unknown): string {
+  if (!Array.isArray(value) || !value.length) return description
+  if (value.length > 10 || value.some(item => !str(item, 400))) throw new Error('Criteri di accettazione non validi')
+  return `${description}${description ? '\n\n' : ''}Criteri di accettazione:\n${value.map(item => `- ${String(item).trim()}`).join('\n')}`
+}
+function explicitPriority(value: unknown, userText: string, fallback: Priority): Priority {
+  if (typeof value !== 'string' || !priorities.includes(value as Priority)) return fallback
+  const mentions: Record<Priority, RegExp> = {
+    highest: /\bhighest\b|\bmassima\b|\bpiù alta\b/i,
+    high: /\bhigh\b|\balta\b/i,
+    medium: /\bmedium\b|\bmedia\b/i,
+    low: /\blow\b|\bbassa\b/i,
+    none: /\bnone\b|\bnessuna priorità\b|\bsenza priorità\b/i
+  }
+  return mentions[value as Priority].test(userText) ? value as Priority : fallback
+}
+function estimate(value: unknown, type: ActivityInput['type'], userText: string): { points: number | null; minutes: number | null } {
+  if (value === null || value === undefined || value === '') return { points: null, minutes: null }
+  const raw = String(value).trim()
+  if (!userText.includes(raw) && !userText.includes(raw.replace('.', ',')) && !userText.includes(raw.replace(',', '.'))) {
+    throw new Error('La stima non è stata dichiarata dall’utente')
+  }
+  if (type === 'story') {
+    if (!/\bSP\b|story points?/i.test(userText)) throw new Error('Specificare esplicitamente gli SP')
+    const parsed = parseStoryPoints(raw)
+    if (parsed.error) throw new Error(parsed.error)
+    return { points: parsed.points, minutes: null }
+  }
+  if (!/\bore?\b|\bh\b/i.test(userText)) throw new Error('Specificare esplicitamente le ore')
+  const parsed = parseQuarterHours(raw)
+  if (parsed.error) throw new Error(parsed.error)
+  return { points: null, minutes: parsed.minutes }
+}
+function createInput(raw: unknown, snapshot: Snapshot, userText: string, parentOverride?: string): ActivityInput {
+  const value = record(raw)
+  if (!value) throw new Error('Proposta di attività non valida')
+  const type = value.type
+  if (type !== 'story' && type !== 'task' && type !== 'subtask') throw new Error('Tipo attività non valido')
+  const title = str(value.title, 200)
+  if (!title) throw new Error('Titolo mancante')
+  if (typeof value.description === 'string' && value.description.length > 5000) throw new Error('Descrizione troppo lunga')
+  if (value.due_date != null && (!str(value.due_date,10) || !validDate(value.due_date as string) || !userText.includes(value.due_date as string))) throw new Error('Scadenza non valida o non dichiarata')
+  const parentId = parentOverride ?? (typeof value.parent_id === 'string' ? value.parent_id : null)
+  const parsed = estimate(value.estimate, type, userText)
+  const input: ActivityInput = { title, description: criteriaDescription(optional(value.description, 5000), value.acceptance_criteria),
+    type, parent_id: parentId, priority: explicitPriority(value.priority, userText, 'none'), status: 'todo',
+    estimate_points: parsed.points, estimate_minutes: parsed.minutes,
+    due_date: typeof value.due_date === 'string' && userText.includes(value.due_date) ? value.due_date : null }
+  const error = validateActivity(input, snapshot.activities.filter(item => item.type === 'story' && !item.archived_at))
+  if (error && !(type === 'subtask' && parentOverride === '__NEW_STORY__')) throw new Error(error)
+  return input
+}
+function target(snapshot: Snapshot, value: unknown): Activity {
+  const id = str(value, 100)
+  const activity = snapshot.activities.find(item => item.id === id && !item.archived_at)
+  if (!activity) throw new Error('Attività non disponibile; specifica quale intendi')
+  return activity
+}
+export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: string): AssistantTurn {
+  const value = record(raw)
+  if (!value) throw new Error('Risposta AI non valida')
+  const text = optional(value.text, 1200)
+  if (value.kind === 'question' || value.kind === 'message' || value.kind === 'suggestion') {
+    if (!text) throw new Error('Risposta AI vuota')
+    if (value.kind==='question' && (text.match(/\?/g)?.length ?? 0)>1) throw new Error('Fai una sola domanda alla volta')
+    if (value.kind==='suggestion') {
+      const reason=str(value.reason,400)
+      if (!reason) throw new Error('Motivo del suggerimento mancante')
+      return { kind:'suggestion',text:`${text}\nMotivo: ${reason}` }
+    }
+    return { kind: value.kind, text }
+  }
+  if (value.kind === 'query') {
+    if (!['overview','current','blocked','incomplete','capacity','history','sessions','priorities','activity'].includes(String(value.topic))) throw new Error('Consultazione non valida')
+    return { kind: 'answer', text: answerQuery(String(value.topic), snapshot, typeof value.activity_id === 'string' ? value.activity_id : undefined) }
+  }
+  if (value.kind !== 'proposal') throw new Error('Tipo di risposta AI non valido')
+  const operation = record(value.operation)
+  if (!operation) throw new Error('Proposta non valida')
+  let action: ProposedAction
+  let base: Proposal['base'] = []
+  if (operation.kind === 'create') {
+    const root = createInput(operation.root, snapshot, userText)
+    if (!Array.isArray(operation.children) || operation.children.length > 5 ||
+      (root.type !== 'story' && operation.children.length)) throw new Error('Subtask proposti non validi')
+    const children = operation.children.map(child => {
+      const input = createInput(child, snapshot, userText, '__NEW_STORY__')
+      if (input.type !== 'subtask') throw new Error('Un figlio deve essere un Subtask')
+      return input
+    })
+    if (root.type === 'subtask') base = [{ id: root.parent_id as string, version: snapshot.activities.find(item => item.id === root.parent_id)?.sync_version ?? 1 }]
+    action = { kind: 'create', root, children }
+  } else if (operation.kind === 'update') {
+    const activity = target(snapshot, operation.activity_id)
+    const rawFields = record(operation.fields)
+    if (!rawFields || !Object.keys(rawFields).length || Object.keys(rawFields).some(key => !['title','description','priority','estimate','due_date'].includes(key))) throw new Error('Campi proposti non validi')
+    const fields: Partial<ActivityInput> = {}
+    if ('title' in rawFields) { const title = str(rawFields.title, 200); if (!title) throw new Error('Titolo non valido'); fields.title = title }
+    if ('description' in rawFields) {
+      if (typeof rawFields.description !== 'string' || rawFields.description.length>5000) throw new Error('Descrizione non valida')
+      fields.description = rawFields.description.trim()
+    }
+    if ('priority' in rawFields) { const priority = explicitPriority(rawFields.priority, userText, activity.priority); if (priority === activity.priority && rawFields.priority !== activity.priority) throw new Error('Priorità non dichiarata'); fields.priority = priority }
+    if ('estimate' in rawFields) {
+      const parsed = estimate(rawFields.estimate, activity.type, userText)
+      fields.estimate_points = parsed.points; fields.estimate_minutes = parsed.minutes
+    }
+    if ('due_date' in rawFields) {
+      if (rawFields.due_date !== null && (typeof rawFields.due_date !== 'string' || !validDate(rawFields.due_date) || !userText.includes(rawFields.due_date))) throw new Error('Scadenza non valida o non dichiarata')
+      fields.due_date = rawFields.due_date as string | null
+    }
+    const next = { ...activity, ...fields }
+    const error = validateActivity(next, snapshot.activities.filter(item => item.type === 'story' && !item.archived_at))
+    if (error) throw new Error(error)
+    base = [{ id: activity.id, version: activity.sync_version ?? 1 }]
+    action = { kind: 'update', activityId: activity.id, fields }
+  } else if (operation.kind === 'status') {
+    const activity = target(snapshot, operation.activity_id)
+    if (!['todo','in_progress','blocked','done'].includes(String(operation.status))) throw new Error('Stato non valido')
+    const spoken = ({ todo:/to do|da fare/i,in_progress:/in progress|in corso|avvia|riprendi/i,
+      blocked:/blocked|bloccat/i,done:/done|completat|terminat/i } as Record<Status,RegExp>)[operation.status as Status]
+    if (!spoken.test(userText)) throw new Error('Stato non dichiarato dall’utente')
+    base = [{ id: activity.id, version: activity.sync_version ?? 1 }]
+    action = { kind: 'status', activityId: activity.id, status: operation.status as Status }
+  } else throw new Error('Operazione AI non consentita')
+  return { kind: 'proposal', text: text || 'Controlla la proposta prima di applicarla.',
+    proposal: { id: crypto.randomUUID(), action, base, createdAt: new Date().toISOString() } }
+}
