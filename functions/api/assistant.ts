@@ -1,6 +1,7 @@
 import { parseAssistantTurn, type ChatLine } from '../../src/assistant/contracts'
 import type { Snapshot } from '../../src/offline/model'
 import { ApiError, authenticate, enabled, failure, json, loadSnapshot, price, reserve, settle, type PageContext } from '../_lib/shared'
+import { textActual, textReservation } from '../_lib/pricing'
 
 const outputTokens = 700
 const instruction = `Sei l'assistente del Backlog Management Tool. Rispondi solo in italiano con UN oggetto JSON.
@@ -45,23 +46,20 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
     const inputBytes = new TextEncoder().encode(JSON.stringify(messages)).length
     if (inputBytes>18000) throw new ApiError(413,'Contesto troppo ampio; avvia una nuova conversazione')
     const inputRate = price(env.AI_TEXT_INPUT_USD_PER_MILLION)
+    const cachedRate = price(env.AI_TEXT_CACHED_INPUT_USD_PER_MILLION)
+    const cacheWriteRate = price(env.AI_TEXT_CACHE_WRITE_USD_PER_MILLION)
     const outputRate = price(env.AI_TEXT_OUTPUT_USD_PER_MILLION)
-    // UTF-8 bytes bound BPE text tokens conservatively; the multiplier and
-    // fixed allowance also cover chat framing and provider accounting drift.
-    const maxMicrousd = Math.max(1,Math.ceil((inputBytes*4+4096)*inputRate+outputTokens*outputRate))
+    const rates={input:inputRate,cached:cachedRate,cacheWrite:cacheWriteRate,output:outputRate}
+    const maxMicrousd = textReservation(inputBytes,outputTokens,rates)
     const id = await reserve(env,user.id,'text',env.AI_TEXT_MODEL as string,maxMicrousd)
     const response = await fetch('https://api.openai.com/v1/chat/completions', { method:'POST', headers: {
       authorization:`Bearer ${env.OPENAI_API_KEY}`,'content-type':'application/json'
-    }, body:JSON.stringify({ model:env.AI_TEXT_MODEL, messages, max_tokens:outputTokens,
+    }, body:JSON.stringify({ model:env.AI_TEXT_MODEL, messages, max_completion_tokens:outputTokens,
       response_format:{ type:'json_object' }, store:false }), signal:AbortSignal.timeout(20000), cache:'no-store' })
     if (!response.ok) throw new ApiError(502,'Provider AI non disponibile; la riserva resta prudenzialmente contabilizzata')
-    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }>;
-      usage?: { prompt_tokens?: number; completion_tokens?: number } }
-    if (Number.isInteger(data.usage?.prompt_tokens) && (data.usage?.prompt_tokens ?? -1)>=0 &&
-      Number.isInteger(data.usage?.completion_tokens) && (data.usage?.completion_tokens ?? -1)>=0) {
-      const actual = Math.ceil((data.usage?.prompt_tokens ?? 0)*inputRate+(data.usage?.completion_tokens ?? 0)*outputRate)
-      await settle(env,id,actual)
-    }
+    const data = await response.json() as { choices?: Array<{ message?: { content?: string } }>; usage?: unknown }
+    const actual=textActual(data.usage,rates)
+    if (actual!==null) await settle(env,id,actual)
     const content = data.choices?.[0]?.message?.content
     if (!content || content.length>12000) throw new ApiError(502,'Risposta AI non valida')
     let directive: unknown

@@ -9,8 +9,11 @@ import type { Env } from '../../functions/_lib/shared'
 
 const env: Env = { SUPABASE_URL:'https://example.supabase.co',SUPABASE_ANON_KEY:'anon-test',
   SUPABASE_SERVICE_ROLE_KEY:'server-only-test',OPENAI_API_KEY:'provider-test',AI_ENABLED:'true',AI_ENV:'preview',
-  AI_TEXT_MODEL:'mock-text',AI_TRANSCRIBE_MODEL:'whisper-1',AI_TEXT_INPUT_USD_PER_MILLION:'0.2',
-  AI_TEXT_OUTPUT_USD_PER_MILLION:'0.8',AI_TRANSCRIBE_USD_PER_MINUTE:'0.01' }
+  AI_TEXT_MODEL:'gpt-6-luna',AI_TRANSCRIBE_MODEL:'gpt-transcribe',AI_TEXT_INPUT_USD_PER_MILLION:'0.1',
+  AI_TEXT_CACHED_INPUT_USD_PER_MILLION:'0.01',AI_TEXT_CACHE_WRITE_USD_PER_MILLION:'0.125',
+  AI_TEXT_OUTPUT_USD_PER_MILLION:'0.5',AI_TRANSCRIBE_USD_PER_MINUTE:'0.01',
+  AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION:'2',AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION:'0.3',
+  AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION:'4' }
 const userId='00000000-0000-0000-0000-000000000091'
 const baseActivity={ id:'00000000-0000-0000-0000-000000000092',owner_id:userId,title:'Story reale',description:'',
   type:'story',parent_id:null,priority:'high',rank:1024,status:'in_progress',estimate_points:5,estimate_minutes:null,
@@ -29,7 +32,8 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
     if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?')) return response([])
     if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun}])
     if (url.endsWith('/v1/chat/completions')) return response({ choices:[{message:{content:JSON.stringify(directive)}}],usage:tokens })
-    if (url.endsWith('/v1/audio/transcriptions')) return response({text:'Crea un task per la verifica',duration:2})
+    if (url.endsWith('/v1/audio/transcriptions')) return response({text:'Crea un task per la verifica',
+      usage:{type:'tokens',input_tokens:100,output_tokens:20,input_token_details:{audio_tokens:90,text_tokens:10}}})
     return response({},404)
   })
   vi.stubGlobal('fetch',handler)
@@ -45,6 +49,26 @@ function rpcBody(name: string): Record<string,number> {
   return JSON.parse(String(call?.[1]?.body)) as Record<string,number>
 }
 describe('Pages Functions AI con API simulate',() => {
+  it('usa la Secret Key Supabase solo su apikey e conserva il percorso JWT legacy',async () => {
+    mockNetwork({kind:'query',topic:'current'})
+    const newKeys={...env,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',SUPABASE_SECRET_KEY:'sb_secret_test',
+      SUPABASE_ANON_KEY:undefined,SUPABASE_SERVICE_ROLE_KEY:undefined}
+    const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env:newKeys })
+    expect(response.status).toBe(200)
+    const calls=vi.mocked(fetch).mock.calls
+    const authorized=calls.find(([input]) => String(input).endsWith('/rpc/is_authorized'))?.[1]?.headers as Record<string,string>
+    const reserved=calls.find(([input]) => String(input).endsWith('/rpc/reserve_ai_usage'))?.[1]?.headers as Record<string,string>
+    expect(authorized).toMatchObject({apikey:'sb_publishable_test',authorization:'Bearer user-token'})
+    expect(reserved.apikey).toBe('sb_secret_test')
+    expect(reserved.authorization).toBeUndefined()
+    mockNetwork({kind:'query',topic:'current'})
+    const legacy=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env })
+    expect(legacy.status).toBe(200)
+    const legacyHeaders=vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/rpc/reserve_ai_usage'))?.[1]?.headers as Record<string,string>
+    expect(legacyHeaders).toMatchObject({apikey:'server-only-test',authorization:'Bearer server-only-test'})
+  })
   it('richiede token e allowlist prima di usare il provider',async () => {
     const calls=mockNetwork({kind:'query',topic:'current'})
     const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',body:'{}'}),env })
@@ -87,9 +111,9 @@ describe('Pages Functions AI con API simulate',() => {
     const providerCall=vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/v1/chat/completions'))
     const providerBody=JSON.parse(String(providerCall?.[1]?.body)) as { messages: unknown }
     const inputBytes=new TextEncoder().encode(JSON.stringify(providerBody.messages)).length
-    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(Math.ceil((inputBytes*4+4096)*0.2+700*0.8))
+    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(Math.ceil((inputBytes*4+4096)*0.125+700*0.5))
     expect(rpcBody('finish_ai_usage').p_actual_microusd).toBeGreaterThan(rpcBody('reserve_ai_usage').p_max_microusd)
-    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(Math.ceil(500000*0.2+700*0.8))
+    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(Math.ceil(500000*0.1+700*0.5))
   })
   it('rifiuta azioni AI fuori allowlist dopo la fatturazione simulata',async () => {
     mockNetwork({kind:'proposal',operation:{kind:'archive',activity_id:baseActivity.id}})
@@ -119,8 +143,12 @@ describe('Pages Functions AI con API simulate',() => {
     expect((await response.json() as {text:string}).text).toContain('Crea un task')
     expect(calls.some(item => item.endsWith('/v1/audio/transcriptions'))).toBe(true)
     expect(calls.findIndex(item => item.endsWith('/rpc/reserve_ai_usage'))).toBeLessThan(calls.findIndex(item => item.endsWith('/v1/audio/transcriptions')))
-    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(10000)
-    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(Math.ceil(2*0.01*1_000_000/60))
+    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(1_000_000)
+    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(263)
+    const provider=vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/v1/audio/transcriptions'))?.[1]?.body as FormData
+    expect(provider.get('model')).toBe('gpt-transcribe')
+    expect(provider.get('response_format')).toBe('json')
+    expect(provider.get('languages[]')).toBe('it')
   })
   it('rifiuta file oltre 20 secondi anche se il client dichiara una durata inferiore',async () => {
     const calls=mockNetwork({kind:'message',text:'ok'})

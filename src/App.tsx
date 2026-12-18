@@ -215,7 +215,7 @@ export default function App() {
     try { await regularizeLegacyWip(legacyChoice || null); await refresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Regolarizzazione non riuscita') }
   }
-  if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta le variabili VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY. Consulta il README.</p></main>
+  if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (oppure la chiave anon legacy). Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
   if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form></div></main>
   const visible = items.filter(item => !item.archived_at)

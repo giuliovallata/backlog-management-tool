@@ -5,7 +5,7 @@ import { changedActivityFields } from './offline/model'
 import { OfflineClient } from './offline/client'
 
 const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
 export const configured = Boolean(url && key)
 export const supabase = configured ? createClient(url, key) : null
 export const offlineClient = supabase ? new OfflineClient(supabase, url) : null
