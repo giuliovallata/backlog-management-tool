@@ -8,8 +8,7 @@ export type Env = {
   AI_TEXT_MODEL?: string; AI_TRANSCRIBE_MODEL?: string;
   AI_TEXT_INPUT_USD_PER_MILLION?: string; AI_TEXT_OUTPUT_USD_PER_MILLION?: string;
   AI_TEXT_CACHED_INPUT_USD_PER_MILLION?: string; AI_TEXT_CACHE_WRITE_USD_PER_MILLION?: string;
-  AI_TRANSCRIBE_USD_PER_MINUTE?: string; AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION?: string;
-  AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION?: string; AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION?: string
+  AI_TRANSCRIBE_USD_PER_MINUTE?: string
 }
 export type PageContext = { request: Request; env: Env }
 export function json(value: unknown, status = 200): Response {
@@ -23,8 +22,7 @@ export function environment(env: Env): 'preview' | 'production' {
 export function enabled(env: Env): boolean {
   const rates=[env.AI_TEXT_INPUT_USD_PER_MILLION,env.AI_TEXT_CACHED_INPUT_USD_PER_MILLION,
     env.AI_TEXT_CACHE_WRITE_USD_PER_MILLION,env.AI_TEXT_OUTPUT_USD_PER_MILLION,
-    env.AI_TRANSCRIBE_USD_PER_MINUTE,env.AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION,
-    env.AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION,env.AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION]
+    env.AI_TRANSCRIBE_USD_PER_MINUTE]
   return env.AI_ENABLED === 'true' && Boolean(env.OPENAI_API_KEY && (env.SUPABASE_SECRET_KEY || env.SUPABASE_SERVICE_ROLE_KEY) &&
     env.AI_TEXT_MODEL === 'gpt-6-luna' && env.AI_TRANSCRIBE_MODEL === 'gpt-transcribe' &&
     rates.every(rate => rate !== undefined && Number.isFinite(Number(rate)) && Number(rate)>0 && Number(rate)<=100))
@@ -98,7 +96,7 @@ export async function reserve(env: Env, ownerId: string, kind: 'text'|'transcrip
   const result = await serviceRpc(env,'reserve_ai_usage', { p_request_id:id,p_owner:ownerId,
     p_environment:environment(env),p_kind:kind,p_model:model,p_max_microusd:maxMicrousd }) as { status?: string }
   if (result.status === 'budget_exhausted') throw new ApiError(429,'Budget AI esaurito per questo mese')
-  if (result.status === 'budget_blocked') throw new ApiError(429,'Budget AI bloccato: consumo superiore alla riserva; verifica amministrativa necessaria')
+  if (result.status === 'budget_blocked') throw new ApiError(429,'Budget AI bloccato: consumo da verificare; verifica amministrativa necessaria')
   if (result.status === 'rate_limited') throw new ApiError(429,'Troppe richieste AI: attendi un minuto')
   if (result.status !== 'reserved') throw new ApiError(502,'Riserva budget non riuscita')
   return id
@@ -106,20 +104,24 @@ export async function reserve(env: Env, ownerId: string, kind: 'text'|'transcrip
 export async function settle(env: Env, id: string, actualMicrousd: number | null, notSent = false): Promise<void> {
   await serviceRpc(env,'finish_ai_usage', { p_request_id:id,p_actual_microusd:actualMicrousd,p_not_sent:notSent })
 }
+export async function flagUnverifiedUsage(env: Env, id: string): Promise<void> {
+  await serviceRpc(env,'flag_ai_usage_unverified',{ p_request_id:id })
+}
 export async function usage(env: Env): Promise<UsageStatus> {
   const current = environment(env)
   const limitMicrousd = current === 'preview' ? 1000000 : 4000000
   const monthUtc = new Date().toISOString().slice(0,7)
   const url = base(env)
-  const response = await fetch(`${url}/rest/v1/ai_usage?select=state,reserved_microusd,actual_microusd,overrun&environment=eq.${current}&month_utc=eq.${monthUtc}-01`, {
+  const response = await fetch(`${url}/rest/v1/ai_usage?select=state,reserved_microusd,actual_microusd,overrun,billing_unverified&environment=eq.${current}&month_utc=eq.${monthUtc}-01`, {
     headers: serviceHeaders(env), cache:'no-store' })
   if (!response.ok) throw new ApiError(502,'Consumo AI non disponibile')
-  const rows = await response.json() as Array<{ state:string; reserved_microusd:number; actual_microusd:number|null; overrun:boolean }>
+  const rows = await response.json() as Array<{ state:string; reserved_microusd:number; actual_microusd:number|null; overrun:boolean; billing_unverified:boolean }>
   const usedMicrousd = rows.reduce((sum,row) => sum+(row.state==='completed' ? row.actual_microusd ?? row.reserved_microusd : 0),0)
   const reservedMicrousd = rows.reduce((sum,row) => sum+(row.state==='reserved' ? row.reserved_microusd : 0),0)
   const blockedByOverrun=rows.some(row => row.overrun)
-  return { environment:current,limitMicrousd,usedMicrousd,reservedMicrousd,blockedByOverrun,
-    remainingMicrousd:Math.max(0,limitMicrousd-usedMicrousd-reservedMicrousd),enabled:enabled(env) && !blockedByOverrun,monthUtc }
+  const blockedByUnverified=rows.some(row => row.billing_unverified)
+  return { environment:current,limitMicrousd,usedMicrousd,reservedMicrousd,blockedByOverrun,blockedByUnverified,
+    remainingMicrousd:Math.max(0,limitMicrousd-usedMicrousd-reservedMicrousd),enabled:enabled(env) && !blockedByOverrun && !blockedByUnverified,monthUtc }
 }
 export function failure(cause: unknown): Response {
   return json({ error: cause instanceof ApiError ? cause.message : 'Servizio AI temporaneamente non disponibile' },

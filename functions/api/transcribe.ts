@@ -1,6 +1,6 @@
-import { ApiError, authenticate, enabled, failure, json, price, reserve, settle, type PageContext } from '../_lib/shared'
+import { ApiError, authenticate, enabled, failure, flagUnverifiedUsage, json, price, reserve, settle, type PageContext } from '../_lib/shared'
 import { inspectPcmWav } from '../_lib/audio'
-import { audioActual } from '../_lib/pricing'
+import { audioActual, audioReservation } from '../_lib/pricing'
 
 const maxAudioBytes = 640044
 export const onRequestPost = async ({ request, env }: PageContext): Promise<Response> => {
@@ -11,15 +11,9 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
     const form = await request.formData()
     const file = form.get('audio')
     if (!(file instanceof File) || file.size===0) throw new ApiError(400,'Audio vuoto')
-    await inspectPcmWav(file)
-    const rates={perMinute:price(env.AI_TRANSCRIBE_USD_PER_MINUTE),
-      audioInput:price(env.AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION),
-      textInput:price(env.AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION),
-      output:price(env.AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION)}
-    // gpt-transcribe can report duration or token billing. Until a documented
-    // maximum tokenization rate is available, hold the full $1 request ceiling.
-    // A provider charge above it is recorded and freezes this month's budget.
-    const maxMicrousd = 1_000_000
+    const verifiedSeconds=await inspectPcmWav(file)
+    const perMinute=price(env.AI_TRANSCRIBE_USD_PER_MINUTE)
+    const maxMicrousd=audioReservation(verifiedSeconds,perMinute)
     const id = await reserve(env,user.id,'transcription',env.AI_TRANSCRIBE_MODEL as string,maxMicrousd)
     const providerForm = new FormData()
     providerForm.set('model',env.AI_TRANSCRIBE_MODEL as string)
@@ -30,10 +24,22 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
       headers:{ authorization:`Bearer ${env.OPENAI_API_KEY}` }, body:providerForm,
       signal:AbortSignal.timeout(30000), cache:'no-store' })
     if (!response.ok) throw new ApiError(502,'Trascrizione non riuscita; la riserva resta prudenzialmente contabilizzata')
-    const data = await response.json() as { text?: string; usage?: unknown }
-    if (!data.text || data.text.length>3000) throw new ApiError(502,'Trascrizione vuota o non valida')
-    const actual=audioActual(data.usage,rates)
-    if (actual!==null) await settle(env,id,actual)
+    let data: { text?: unknown; usage?: unknown }
+    try {
+      const payload=await response.json() as unknown
+      data=payload && typeof payload==='object' && !Array.isArray(payload) ? payload as {text?:unknown;usage?:unknown} : {}
+    }
+    catch {
+      await flagUnverifiedUsage(env,id)
+      throw new ApiError(502,'Risposta della trascrizione non verificabile: budget AI bloccato per controllo')
+    }
+    const actual=audioActual(data.usage,verifiedSeconds,perMinute)
+    if (actual===null) {
+      await flagUnverifiedUsage(env,id)
+      throw new ApiError(502,'Consumo della trascrizione non verificabile: budget AI bloccato per controllo')
+    }
+    await settle(env,id,actual)
+    if (typeof data.text!=='string' || !data.text || data.text.length>3000) throw new ApiError(502,'Trascrizione vuota o non valida')
     return json({ text:data.text, requestId:id })
   } catch (cause) { return failure(cause) }
 }

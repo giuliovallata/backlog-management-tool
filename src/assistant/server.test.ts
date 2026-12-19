@@ -11,15 +11,14 @@ const env: Env = { SUPABASE_URL:'https://example.supabase.co',SUPABASE_ANON_KEY:
   SUPABASE_SERVICE_ROLE_KEY:'server-only-test',OPENAI_API_KEY:'provider-test',AI_ENABLED:'true',AI_ENV:'preview',
   AI_TEXT_MODEL:'gpt-6-luna',AI_TRANSCRIBE_MODEL:'gpt-transcribe',AI_TEXT_INPUT_USD_PER_MILLION:'0.1',
   AI_TEXT_CACHED_INPUT_USD_PER_MILLION:'0.01',AI_TEXT_CACHE_WRITE_USD_PER_MILLION:'0.125',
-  AI_TEXT_OUTPUT_USD_PER_MILLION:'0.5',AI_TRANSCRIBE_USD_PER_MINUTE:'0.01',
-  AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION:'2',AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION:'0.3',
-  AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION:'4' }
+  AI_TEXT_OUTPUT_USD_PER_MILLION:'0.5',AI_TRANSCRIBE_USD_PER_MINUTE:'0.0045' }
 const userId='00000000-0000-0000-0000-000000000091'
 const baseActivity={ id:'00000000-0000-0000-0000-000000000092',owner_id:userId,title:'Story reale',description:'',
   type:'story',parent_id:null,priority:'high',rank:1024,status:'in_progress',estimate_points:5,estimate_minutes:null,
   due_date:null,created_at:'',updated_at:'',archived_at:null,legacy_wip:false,sync_version:1 }
 function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
-  tokens={prompt_tokens:100,completion_tokens:50}, overrun=false) {
+  tokens={prompt_tokens:100,completion_tokens:50}, overrun=false,
+  audioUsage: unknown={type:'duration',seconds:2}, billingUnverified=false) {
   const calls:string[]=[]
   const handler=vi.fn(async (input: string|URL|Request) => {
     const url=String(input); calls.push(url)
@@ -28,12 +27,12 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
     if (url.endsWith('/rpc/is_authorized')) return response(allowed)
     if (url.endsWith('/rpc/reserve_ai_usage')) return response({ status:reservation })
     if (url.endsWith('/rpc/finish_ai_usage')) return response(null)
+    if (url.endsWith('/rpc/flag_ai_usage_unverified')) return response(null)
     if (url.includes('/activities?')) return response([baseActivity,{...baseActivity,id:'other',owner_id:'other',title:'Private other'}])
     if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?')) return response([])
-    if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun}])
+    if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun,billing_unverified:billingUnverified}])
     if (url.endsWith('/v1/chat/completions')) return response({ choices:[{message:{content:JSON.stringify(directive)}}],usage:tokens })
-    if (url.endsWith('/v1/audio/transcriptions')) return response({text:'Crea un task per la verifica',
-      usage:{type:'tokens',input_tokens:100,output_tokens:20,input_token_details:{audio_tokens:90,text_tokens:10}}})
+    if (url.endsWith('/v1/audio/transcriptions')) return response({text:'Crea un task per la verifica',usage:audioUsage})
     return response({},404)
   })
   vi.stubGlobal('fetch',handler)
@@ -143,12 +142,44 @@ describe('Pages Functions AI con API simulate',() => {
     expect((await response.json() as {text:string}).text).toContain('Crea un task')
     expect(calls.some(item => item.endsWith('/v1/audio/transcriptions'))).toBe(true)
     expect(calls.findIndex(item => item.endsWith('/rpc/reserve_ai_usage'))).toBeLessThan(calls.findIndex(item => item.endsWith('/v1/audio/transcriptions')))
-    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(1_000_000)
-    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(263)
+    expect(rpcBody('reserve_ai_usage').p_max_microusd).toBe(750)
+    expect(rpcBody('finish_ai_usage').p_actual_microusd).toBe(150)
     const provider=vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/v1/audio/transcriptions'))?.[1]?.body as FormData
     expect(provider.get('model')).toBe('gpt-transcribe')
     expect(provider.get('response_format')).toBe('json')
     expect(provider.get('languages[]')).toBe('it')
+  })
+  it('consente una trascrizione dopo testo fatturato se il residuo Preview copre la riserva',async () => {
+    mockNetwork({kind:'query',topic:'current'},'reserved',true,{prompt_tokens:100,completion_tokens:50},false,
+      {type:'duration',seconds:20})
+    const textResponse=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env })
+    expect(textResponse.status).toBe(200)
+    const textActual=rpcBody('finish_ai_usage').p_actual_microusd
+    expect(textActual).toBeGreaterThan(0)
+    const form=new FormData(); form.set('audio',pcmFile(20))
+    const voiceResponse=await transcribe({request:new Request('https://app.test/api/transcribe',{
+      method:'POST',headers:{authorization:'Bearer user-token'},body:form}),env})
+    expect(voiceResponse.status).toBe(200)
+    const reservations=vi.mocked(fetch).mock.calls.filter(([input]) => String(input).endsWith('/rpc/reserve_ai_usage'))
+      .map(([,options]) => JSON.parse(String(options?.body)) as {p_max_microusd:number})
+    expect(reservations).toHaveLength(2)
+    expect(reservations[1].p_max_microusd).toBe(1875)
+    expect(textActual+reservations[1].p_max_microusd).toBeLessThan(1_000_000)
+  })
+  it('blocca il budget per un consumo audio inatteso senza inventare un consuntivo',async () => {
+    const calls=mockNetwork({kind:'message',text:'ok'},'reserved',true,{prompt_tokens:100,completion_tokens:50},false,
+      {type:'tokens',input_tokens:100,output_tokens:20},true)
+    const form=new FormData(); form.set('audio',pcmFile(2))
+    const response=await transcribe({request:new Request('https://app.test/api/transcribe',{
+      method:'POST',headers:{authorization:'Bearer user-token'},body:form}),env})
+    expect(response.status).toBe(502)
+    expect(calls.some(item => item.endsWith('/rpc/flag_ai_usage_unverified'))).toBe(true)
+    expect(calls.some(item => item.endsWith('/rpc/finish_ai_usage'))).toBe(false)
+    const current=await usage({ request:new Request('https://app.test/api/usage',
+      {headers:{authorization:'Bearer user-token'}}),env })
+    expect(await current.json()).toMatchObject({blockedByUnverified:true,enabled:false})
   })
   it('rifiuta file oltre 20 secondi anche se il client dichiara una durata inferiore',async () => {
     const calls=mockNetwork({kind:'message',text:'ok'})

@@ -40,9 +40,12 @@ apply_sql_file increment02test supabase/migrations/20260101000004_offline_sync.s
 apply_sql_file increment02test supabase/migrations/20260101000005_multi_session_reconciliation.sql
 apply_sql_file increment02test supabase/migrations/20260101000006_ai_budget.sql
 apply_sql_file increment02test supabase/migrations/20260101000007_ai_budget_hardening.sql
+apply_sql_file increment02test supabase/migrations/20260101000008_ai_usage_verification.sql
+apply_sql_file increment02test supabase/migrations/20260101000008_ai_usage_verification.sql
 apply_sql_file increment02test supabase/tests/increment_03.sql
 apply_sql_file increment02test supabase/tests/bug_003.sql
 apply_sql_file increment02test supabase/tests/increment_04_budget.sql
+apply_sql_file increment02test supabase/tests/tech_007.sql
 
 for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
   supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
@@ -56,6 +59,7 @@ apply_sql_file increment02legacy supabase/migrations/20260101000005_multi_sessio
 apply_sql_file increment02legacy supabase/migrations/20260101000006_ai_budget.sql
 apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_before.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000007_ai_budget_hardening.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000008_ai_usage_verification.sql
 apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_after.sql
 apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_after.sql
 

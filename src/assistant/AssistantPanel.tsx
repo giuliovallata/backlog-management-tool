@@ -75,7 +75,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
       const controller=new AbortController(); request.current=controller
       void transcribe(audio,controller.signal).then(text => { setInput(text); setError('Trascrizione pronta: puoi correggerla prima di inviarla.') })
         .catch(cause => setError(cause instanceof Error ? cause.message : 'Trascrizione non riuscita'))
-        .finally(() => { request.current=null; setAudioState('idle') })
+        .finally(() => { request.current=null; setAudioState('idle'); void fetchUsage().then(setUsage).catch(() => undefined) })
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Registrazione non valida'); setAudioState('idle') }
   }
   async function startAudio() {
@@ -217,7 +217,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
   if (!open) return null
   return <aside className="assistant-panel" role="complementary" aria-label="Assistente AI">
     <header className="assistant-header"><h2>Assistente AI</h2><div className="actions"><button className="quiet" onClick={newConversation}>Nuova conversazione</button><button className="quiet" aria-label="Chiudi assistente" onClick={() => { stopAudio(true); onClose() }}>✕</button></div></header>
-    {usage && <p className="assistant-usage">Budget {usage.environment}: {money(usage.usedMicrousd)} registrati, {money(usage.reservedMicrousd)} riservati, {money(usage.remainingMicrousd)} disponibili su {money(usage.limitMicrousd)} · {usage.monthUtc} UTC{usage.blockedByOverrun ? ' · Bloccato per costo superiore alla riserva' : !usage.enabled && ' · AI non attiva'}</p>}
+    {usage && <p className="assistant-usage">Budget {usage.environment}: {money(usage.usedMicrousd)} registrati, {money(usage.reservedMicrousd)} riservati, {money(usage.remainingMicrousd)} disponibili su {money(usage.limitMicrousd)} · {usage.monthUtc} UTC{usage.blockedByUnverified ? ' · Bloccato: consumo da verificare' : usage.blockedByOverrun ? ' · Bloccato per costo superiore alla riserva' : !usage.enabled && ' · AI non attiva'}</p>}
     {offline && <p role="status">Assistente non disponibile offline. Puoi continuare a usare backlog, Sprint e timer manualmente.</p>}
     {budgetBlocked && <p role="status">Assistente non disponibile: configurazione AI disattivata o budget mensile esaurito. Le funzioni manuali restano disponibili.</p>}
     {syncStatus.pending>0 && <p>Hai {syncStatus.pending} modifiche locali in attesa. Le risposte AI usano i dati confermati; controlla i conflitti prima di applicare una proposta.</p>}

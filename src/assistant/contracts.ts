@@ -11,7 +11,8 @@ export type AssistantTurn = { kind: 'message' | 'question' | 'answer' | 'suggest
   | { kind: 'proposal'; text: string; proposal: Proposal }
 export type ChatLine = { role: 'user' | 'assistant'; text: string }
 export type UsageStatus = { environment: 'preview' | 'production'; limitMicrousd: number; usedMicrousd: number;
-  reservedMicrousd: number; remainingMicrousd: number; enabled: boolean; blockedByOverrun: boolean; monthUtc: string }
+  reservedMicrousd: number; remainingMicrousd: number; enabled: boolean; blockedByOverrun: boolean;
+  blockedByUnverified: boolean; monthUtc: string }
 
 const record = (value: unknown): Record<string, unknown> | null => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 const str = (value: unknown, max: number): string | null => typeof value === 'string' && value.trim().length > 0 && value.length <= max ? value.trim() : null

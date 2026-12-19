@@ -8,13 +8,10 @@ AI_ENV=preview
 AI_ENABLED=false
 AI_TEXT_MODEL=gpt-6-luna
 AI_TRANSCRIBE_MODEL=gpt-transcribe
-# Text USD per million tokens from OpenAI's cost-model snapshot 2026-12-04; recheck current official pricing before enabling.
+# OpenAI Standard Short USD per million tokens (prices supplied and verified by the Product Owner).
 AI_TEXT_INPUT_USD_PER_MILLION=0.1
 AI_TEXT_CACHED_INPUT_USD_PER_MILLION=0.01
 AI_TEXT_CACHE_WRITE_USD_PER_MILLION=0.125
 AI_TEXT_OUTPUT_USD_PER_MILLION=0.5
-# Exact gpt-transcribe prices could not be verified in this environment. Keep AI_ENABLED=false.
-AI_TRANSCRIBE_USD_PER_MINUTE=YOUR_VERIFIED_PRICE
-AI_TRANSCRIBE_AUDIO_INPUT_USD_PER_MILLION=YOUR_VERIFIED_PRICE
-AI_TRANSCRIBE_TEXT_INPUT_USD_PER_MILLION=YOUR_VERIFIED_PRICE
-AI_TRANSCRIBE_OUTPUT_USD_PER_MILLION=YOUR_VERIFIED_PRICE
+# gpt-transcribe USD per minute of audio (verified by the Product Owner).
+AI_TRANSCRIBE_USD_PER_MINUTE=0.0045
