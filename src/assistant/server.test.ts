@@ -25,9 +25,11 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
     const response=(value:unknown,status=200) => new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}})
     if (url.endsWith('/auth/v1/user')) return response({ id:userId })
     if (url.endsWith('/rpc/is_authorized')) return response(allowed)
-    if (url.endsWith('/rpc/reserve_ai_usage')) return response({ status:reservation })
-    if (url.endsWith('/rpc/finish_ai_usage')) return response(null)
-    if (url.endsWith('/rpc/flag_ai_usage_unverified')) return response(null)
+    if (url.endsWith('/rpc/reserve_ai_usage')) return reservation==='no_content'
+      ? new Response(null,{status:204}) : reservation==='invalid_payload'
+        ? response({ unexpected:true }) : response({ status:reservation })
+    if (url.endsWith('/rpc/finish_ai_usage')) return new Response(null,{status:204})
+    if (url.endsWith('/rpc/flag_ai_usage_unverified')) return new Response(null,{status:204})
     if (url.includes('/activities?')) return response([baseActivity,{...baseActivity,id:'other',owner_id:'other',title:'Private other'}])
     if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?')) return response([])
     if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun,billing_unverified:billingUnverified}])
@@ -38,7 +40,7 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
   vi.stubGlobal('fetch',handler)
   return calls
 }
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 function pcmFile(seconds: number): File {
   const blob=encodePcmWav([new Float32Array(16000*seconds)],16000)
   return new File([blob],'clip.wav',{type:'audio/wav'})
@@ -48,6 +50,38 @@ function rpcBody(name: string): Record<string,number> {
   return JSON.parse(String(call?.[1]?.body)) as Record<string,number>
 }
 describe('Pages Functions AI con API simulate',() => {
+  it('restituisce la risposta testuale dopo una finish_ai_usage con HTTP 204',async () => {
+    const calls=mockNetwork({kind:'query',topic:'current'})
+    const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({turn:{kind:'answer',text:'In Progress: Story reale.'}})
+    expect(calls.some(url => url.endsWith('/rpc/finish_ai_usage'))).toBe(true)
+  })
+  it('non contatta OpenAI se reserve_ai_usage restituisce HTTP 204 senza JSON',async () => {
+    const log=vi.spyOn(console,'error').mockImplementation(() => undefined)
+    const calls=mockNetwork({kind:'query',topic:'current'},'no_content')
+    const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env })
+    expect(response.status).toBe(502)
+    expect(calls.some(url => url.includes('api.openai.com'))).toBe(false)
+    expect(log).toHaveBeenCalledWith('AI_BUDGET_RPC_ERROR',
+      {rpc:'reserve_ai_usage',category:'empty_response',status:204})
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/user-token|provider-test|server-only-test|Cosa è In Progress/)
+  })
+  it('rifiuta un payload RPC non valido prima della chiamata a pagamento',async () => {
+    const log=vi.spyOn(console,'error').mockImplementation(() => undefined)
+    const calls=mockNetwork({kind:'query',topic:'current'},'invalid_payload')
+    const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Cosa è In Progress?',history:[]})}),env })
+    expect(response.status).toBe(502)
+    expect(calls.some(url => url.includes('api.openai.com'))).toBe(false)
+    expect(log).toHaveBeenCalledWith('AI_BUDGET_RPC_ERROR',
+      {rpc:'reserve_ai_usage',category:'invalid_payload'})
+  })
   it('usa la Secret Key Supabase solo su apikey e conserva il percorso JWT legacy',async () => {
     mockNetwork({kind:'query',topic:'current'})
     const newKeys={...env,SUPABASE_PUBLISHABLE_KEY:'sb_publishable_test',SUPABASE_SECRET_KEY:'sb_secret_test',
@@ -175,6 +209,7 @@ describe('Pages Functions AI con API simulate',() => {
     const response=await transcribe({request:new Request('https://app.test/api/transcribe',{
       method:'POST',headers:{authorization:'Bearer user-token'},body:form}),env})
     expect(response.status).toBe(502)
+    expect(await response.json()).toMatchObject({error:'Consumo della trascrizione non verificabile: budget AI bloccato per controllo'})
     expect(calls.some(item => item.endsWith('/rpc/flag_ai_usage_unverified'))).toBe(true)
     expect(calls.some(item => item.endsWith('/rpc/finish_ai_usage'))).toBe(false)
     const current=await usage({ request:new Request('https://app.test/api/usage',

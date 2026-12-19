@@ -77,14 +77,27 @@ export async function loadSnapshot(env: Env, token: string, ownerId: string): Pr
     links:links.filter(row => row.owner_id===ownerId),
     sessions:sessions.filter(row => row.owner_id===ownerId) }
 }
-export async function serviceRpc(env: Env, name: string, data: unknown): Promise<unknown> {
+type BudgetRpc = 'reserve_ai_usage' | 'finish_ai_usage' | 'flag_ai_usage_unverified'
+export async function serviceRpc(env: Env, name: BudgetRpc, data: unknown, result: 'json' | 'void'): Promise<unknown> {
   const url = base(env)
   const response = await fetch(`${url}/rest/v1/rpc/${name}`, { method:'POST', headers: {
     ...serviceHeaders(env),
     'content-type':'application/json'
   }, body: JSON.stringify(data), cache:'no-store' })
-  if (!response.ok) throw new ApiError(502,'Registro del budget non disponibile')
-  return response.json()
+  if (!response.ok) {
+    console.error('AI_BUDGET_RPC_ERROR',{ rpc:name, category:'http', status:response.status })
+    throw new ApiError(502,'Registro del budget non disponibile')
+  }
+  if (result==='void') return undefined
+  if (response.status===204) {
+    console.error('AI_BUDGET_RPC_ERROR',{ rpc:name, category:'empty_response', status:response.status })
+    throw new ApiError(502,'Risposta del registro budget non valida')
+  }
+  try { return await response.json() }
+  catch {
+    console.error('AI_BUDGET_RPC_ERROR',{ rpc:name, category:'invalid_json', status:response.status })
+    throw new ApiError(502,'Risposta del registro budget non valida')
+  }
 }
 export function price(raw: string | undefined): number {
   const value = Number(raw)
@@ -93,19 +106,27 @@ export function price(raw: string | undefined): number {
 }
 export async function reserve(env: Env, ownerId: string, kind: 'text'|'transcription', model: string, maxMicrousd: number): Promise<string> {
   const id = crypto.randomUUID()
-  const result = await serviceRpc(env,'reserve_ai_usage', { p_request_id:id,p_owner:ownerId,
-    p_environment:environment(env),p_kind:kind,p_model:model,p_max_microusd:maxMicrousd }) as { status?: string }
+  const raw = await serviceRpc(env,'reserve_ai_usage', { p_request_id:id,p_owner:ownerId,
+    p_environment:environment(env),p_kind:kind,p_model:model,p_max_microusd:maxMicrousd },'json')
+  if (!raw || typeof raw!=='object' || Array.isArray(raw) || typeof (raw as Record<string,unknown>).status!=='string') {
+    console.error('AI_BUDGET_RPC_ERROR',{ rpc:'reserve_ai_usage', category:'invalid_payload' })
+    throw new ApiError(502,'Risposta del registro budget non valida')
+  }
+  const result=raw as {status:string}
   if (result.status === 'budget_exhausted') throw new ApiError(429,'Budget AI esaurito per questo mese')
   if (result.status === 'budget_blocked') throw new ApiError(429,'Budget AI bloccato: consumo da verificare; verifica amministrativa necessaria')
   if (result.status === 'rate_limited') throw new ApiError(429,'Troppe richieste AI: attendi un minuto')
-  if (result.status !== 'reserved') throw new ApiError(502,'Riserva budget non riuscita')
+  if (result.status !== 'reserved') {
+    console.error('AI_BUDGET_RPC_ERROR',{ rpc:'reserve_ai_usage', category:'unexpected_status' })
+    throw new ApiError(502,'Riserva budget non riuscita')
+  }
   return id
 }
 export async function settle(env: Env, id: string, actualMicrousd: number | null, notSent = false): Promise<void> {
-  await serviceRpc(env,'finish_ai_usage', { p_request_id:id,p_actual_microusd:actualMicrousd,p_not_sent:notSent })
+  await serviceRpc(env,'finish_ai_usage', { p_request_id:id,p_actual_microusd:actualMicrousd,p_not_sent:notSent },'void')
 }
 export async function flagUnverifiedUsage(env: Env, id: string): Promise<void> {
-  await serviceRpc(env,'flag_ai_usage_unverified',{ p_request_id:id })
+  await serviceRpc(env,'flag_ai_usage_unverified',{ p_request_id:id },'void')
 }
 export async function usage(env: Env): Promise<UsageStatus> {
   const current = environment(env)
@@ -124,6 +145,10 @@ export async function usage(env: Env): Promise<UsageStatus> {
     remainingMicrousd:Math.max(0,limitMicrousd-usedMicrousd-reservedMicrousd),enabled:enabled(env) && !blockedByOverrun && !blockedByUnverified,monthUtc }
 }
 export function failure(cause: unknown): Response {
+  if (!(cause instanceof ApiError)) {
+    console.error('AI_FUNCTION_ERROR',{category:cause instanceof SyntaxError ? 'invalid_json' :
+      cause instanceof TypeError ? 'type_error' : 'unexpected'})
+  }
   return json({ error: cause instanceof ApiError ? cause.message : 'Servizio AI temporaneamente non disponibile' },
     cause instanceof ApiError ? cause.status : 503)
 }
