@@ -5,6 +5,8 @@ import type { SyncStatus } from './offline/client'
 import { formatHours, formatStoryPoints, movedIds, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
+import AssistantPanel from './assistant/AssistantPanel'
+import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
 import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
@@ -94,12 +96,21 @@ export default function App() {
   const [loginBusy, setLoginBusy] = useState(false)
   const [onlineHint, setOnlineHint] = useState(() => navigator.onLine)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [assistantOpen, setAssistantOpen] = useState(false)
+  const [assistantWorking, setAssistantWorking] = useState(false)
+  const [pwaAvailable, setPwaAvailable] = useState(pwaUpdateAvailable)
+  const [pwaDismissed, setPwaDismissed] = useState(false)
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => offlineClient?.status() ?? { phase: 'locked', pending: 0, conflicts: 0, lastSyncAt: null, message: null, initialized: false })
   const refreshSequence = useRef(0)
   useEffect(() => {
     const update = () => setOnlineHint(navigator.onLine)
     window.addEventListener('online', update); window.addEventListener('offline', update)
     return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
+  }, [])
+  useEffect(() => {
+    const available = () => { setPwaAvailable(true); setPwaDismissed(false) }
+    window.addEventListener('pwa-update-available',available)
+    return () => window.removeEventListener('pwa-update-available',available)
   }, [])
 
   const refresh = useCallback(async () => {
@@ -204,13 +215,14 @@ export default function App() {
     try { await regularizeLegacyWip(legacyChoice || null); await refresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Regolarizzazione non riuscita') }
   }
-  if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta le variabili VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY. Consulta il README.</p></main>
+  if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (oppure la chiave anon legacy). Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
   if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form></div></main>
   const visible = items.filter(item => !item.archived_at)
   const stories = visible.filter(item => item.type === 'story')
   const legacy = visible.filter(item => item.legacy_wip)
-  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]) }) }}>Esci</button></header>
+  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
+    {pwaAvailable && <div className="update-banner" role="status">Nuova versione disponibile. {pwaDismissed ? <button className="quiet" onClick={() => setPwaDismissed(false)}>Mostra aggiornamento</button> : <><button disabled={Boolean(editor) || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing'} onClick={() => void activatePwaUpdate().catch(cause => setError(cause instanceof Error ? cause.message : 'Aggiornamento non riuscito'))}>Aggiorna ora</button><button className="quiet" onClick={() => setPwaDismissed(true)}>Più tardi</button>{(editor || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing') && <span>Concludi l’attività in corso prima di aggiornare.</span>}</>}</div>}
     <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
     {offlineClient && <ConflictPanel client={offlineClient} report={setError}/>}
     {error && <div className="global-error error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></div>}
@@ -219,5 +231,7 @@ export default function App() {
       {visible.length === 0 && <div className="empty"><h2>Il backlog è vuoto</h2><p>Crea una User Story o un Task per iniziare.</p></div>}
       {priorities.map(priority => { const group = visible.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => <article className="card" key={item.id}><div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div><h3>{item.title}</h3>{item.parent_id && <p>↳ {stories.find(story => story.id === item.parent_id)?.title ?? 'User Story'}</p>}{item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}</div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === group.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div></article>)}</div></section> })}
     </main> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor}/>}
+    <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
+      snapshot={{ activities:items,sprints,links,sessions }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
     {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus}/>}</div>
 }
