@@ -5,7 +5,7 @@ import { changedActivityFields } from './offline/model'
 import { OfflineClient } from './offline/client'
 
 const url = import.meta.env.VITE_SUPABASE_URL
-const key = import.meta.env.VITE_SUPABASE_ANON_KEY
+const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
 export const configured = Boolean(url && key)
 export const supabase = configured ? createClient(url, key) : null
 export const offlineClient = supabase ? new OfflineClient(supabase, url) : null
@@ -28,9 +28,13 @@ export async function saveActivity(input: ActivityInput, ownerId: string, id?: s
     const fields = changedActivityFields(activity, input)
     if (Object.keys(fields).length) await client.enqueue('activity_update', { id, fields })
   } else {
-    await client.enqueue('activity_create', { id: crypto.randomUUID(), owner_id: ownerId,
-      fields: { ...input, title: input.title.trim() } })
+    await createActivity(input, ownerId)
   }
+}
+export async function createActivity(input: ActivityInput, ownerId: string, id: string = crypto.randomUUID()): Promise<string> {
+  await requireClient().enqueue('activity_create', { id, owner_id: ownerId,
+    fields: { ...input, title: input.title.trim() } })
+  return id
 }
 export async function deleteActivity(id: string): Promise<void> { await requireClient().enqueue('activity_archive', { id, at: new Date().toISOString() }) }
 export async function reorderActivities(priority: Priority, ids: string[]): Promise<void> {

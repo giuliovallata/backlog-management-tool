@@ -1,0 +1,36 @@
+import { offlineClient, supabase } from '../api'
+import type { AssistantTurn, ChatLine, UsageStatus } from './contracts'
+
+async function token(): Promise<string> {
+  if (!supabase) throw new Error('Accesso non disponibile')
+  const { data, error } = await supabase.auth.getSession()
+  if (error || !data.session?.access_token) throw new Error('Sessione scaduta: accedi di nuovo')
+  return data.session.access_token
+}
+async function result<T>(response: Response): Promise<T> {
+  let body: Record<string, unknown> = {}
+  try { body = await response.json() as Record<string, unknown> } catch { /* Network HTML error */ }
+  if (!response.ok) throw new Error(typeof body.error === 'string' ? body.error : 'Servizio AI non disponibile')
+  return body as T
+}
+export async function askAssistant(text: string, history: ChatLine[], signal?: AbortSignal): Promise<AssistantTurn> {
+  if (!navigator.onLine) throw new Error('Assistente non disponibile offline')
+  await offlineClient?.sync()
+  if (offlineClient?.status().phase === 'offline' || offlineClient?.status().phase === 'locked') throw new Error('Riconnetti e verifica la sessione prima di usare l’assistente')
+  const response = await fetch('/api/assistant', { method:'POST', headers: {
+    authorization:`Bearer ${await token()}`,'content-type':'application/json'
+  }, body:JSON.stringify({ text,history }), signal, cache:'no-store' })
+  return (await result<{ turn: AssistantTurn }>(response)).turn
+}
+export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
+  if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')
+  const form = new FormData()
+  form.set('audio',audio,'registrazione.wav')
+  const response = await fetch('/api/transcribe', { method:'POST',headers:{ authorization:`Bearer ${await token()}` },
+    body:form,signal,cache:'no-store' })
+  return (await result<{ text:string }>(response)).text
+}
+export async function fetchUsage(): Promise<UsageStatus> {
+  if (!navigator.onLine) throw new Error('Consumo AI disponibile online')
+  return result<UsageStatus>(await fetch('/api/usage', { headers:{ authorization:`Bearer ${await token()}` },cache:'no-store' }))
+}

@@ -1,0 +1,17 @@
+# Local Pages Functions only. Copy to .dev.vars; never commit real values.
+SUPABASE_URL=https://YOUR_PROJECT.supabase.co
+SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
+SUPABASE_SECRET_KEY=YOUR_SERVER_ONLY_SB_SECRET_KEY
+# Legacy alternatives: SUPABASE_ANON_KEY=... and SUPABASE_SERVICE_ROLE_KEY=...
+OPENAI_API_KEY=YOUR_SERVER_ONLY_OPENAI_KEY
+AI_ENV=preview
+AI_ENABLED=false
+AI_TEXT_MODEL=gpt-6-luna
+AI_TRANSCRIBE_MODEL=gpt-transcribe
+# OpenAI Standard Short USD per million tokens (prices supplied and verified by the Product Owner).
+AI_TEXT_INPUT_USD_PER_MILLION=0.1
+AI_TEXT_CACHED_INPUT_USD_PER_MILLION=0.01
+AI_TEXT_CACHE_WRITE_USD_PER_MILLION=0.125
+AI_TEXT_OUTPUT_USD_PER_MILLION=0.5
+# gpt-transcribe USD per minute of audio (verified by the Product Owner).
+AI_TRANSCRIBE_USD_PER_MINUTE=0.0045
