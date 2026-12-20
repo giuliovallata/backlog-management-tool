@@ -1,4 +1,4 @@
-import { parseAssistantTurn, type ChatLine } from '../../src/assistant/contracts'
+import { AssistantOutputError, parseAssistantTurn, type ChatLine } from '../../src/assistant/contracts'
 import type { Snapshot } from '../../src/offline/model'
 import { ApiError, authenticate, enabled, failure, json, loadSnapshot, price, reserve, settle, type PageContext } from '../_lib/shared'
 import { textActual, textReservation } from '../_lib/pricing'
@@ -64,7 +64,12 @@ export const onRequestPost = async ({ request, env }: PageContext): Promise<Resp
     if (!content || content.length>12000) throw new ApiError(502,'Risposta AI non valida')
     let directive: unknown
     try { directive = JSON.parse(content) } catch { throw new ApiError(502,'Risposta AI non valida') }
-    const turn = parseAssistantTurn(directive,snapshot,body.text)
+    let turn
+    try { turn = parseAssistantTurn(directive,snapshot,body.text) }
+    catch (cause) {
+      if (cause instanceof AssistantOutputError) throw new ApiError(422,cause.message)
+      throw cause
+    }
     return json({ turn, requestId:id })
   } catch (cause) { return failure(cause) }
 }

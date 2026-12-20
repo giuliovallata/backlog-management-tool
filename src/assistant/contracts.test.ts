@@ -39,4 +39,39 @@ describe('contratti assistente', () => {
     expect(() => parseAssistantTurn({kind:'proposal',operation:{...operation,root:{...operation.root,due_date:'2026-05-01'}}},snapshot,
       'Crea Task senza scadenza')).toThrow('Scadenza non valida')
   })
+  it('riconosce tutte le varianti esplicite di In Progress senza applicare lo stato',() => {
+    for (const phrase of ['in progress','inprogress','in_progress','in-progress','in corso']) {
+      const turn=parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in_progress'}},
+        snapshot,`Sposta "Accesso utente" ${phrase}`)
+      expect(turn.kind).toBe('proposal')
+      if (turn.kind==='proposal') expect(turn.proposal.action).toMatchObject({kind:'status',status:'in_progress'})
+    }
+    const alias=parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in-progress'}},
+      snapshot,'Sposta "Accesso utente" inprogress')
+    if (alias.kind==='proposal') expect(alias.proposal.action).toMatchObject({kind:'status',status:'in_progress'})
+  })
+  it('riconosce varianti comuni degli altri stati e richiede una dichiarazione non ambigua',() => {
+    const cases: Array<[string,'todo'|'blocked'|'done']>=[
+      ['to do','todo'],['todo','todo'],['to-do','todo'],['to_do','todo'],['da fare','todo'],['da iniziare','todo'],
+      ['blocked','blocked'],['bloccata','blocked'],['in blocco','blocked'],
+      ['done','done'],['completed','done'],['finished','done'],['completata','done'],['terminata','done'],['finita','done']]
+    for (const [phrase,status] of cases) {
+      const turn=parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status}},
+        snapshot,`Sposta "Accesso utente" ${phrase}`)
+      expect(turn.kind).toBe('proposal')
+    }
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in_progress'}},
+      snapshot,'Sposta "Accesso utente"')).toThrow('Stato non dichiarato')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in_progress'}},
+      snapshot,'Sposta "Accesso utente" inprogress o done')).toThrow('Stato ambiguo')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'done'}},
+      snapshot,'Sposta "Accesso utente" inprogress oppure done')).toThrow('Stato ambiguo')
+    const fromTodo={...snapshot,activities:[{...snapshot.activities[0],status:'todo' as const}]}
+    const transition=parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in_progress'}},
+      fromTodo,'Sposta "Accesso utente" da To Do a In Progress')
+    expect(transition.kind).toBe('proposal')
+    const titleWithState={...snapshot,activities:[{...snapshot.activities[0],title:'In Progress'}]}
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'in_progress'}},
+      titleWithState,'Sposta "In Progress"')).toThrow('Stato non dichiarato')
+  })
 })

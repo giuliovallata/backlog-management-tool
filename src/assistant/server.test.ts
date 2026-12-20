@@ -59,6 +59,25 @@ describe('Pages Functions AI con API simulate',() => {
     expect(await response.json()).toMatchObject({turn:{kind:'answer',text:'In Progress: Story reale.'}})
     expect(calls.some(url => url.endsWith('/rpc/finish_ai_usage'))).toBe(true)
   })
+  it('propone In Progress per inprogress e mantiene la conferma in UI',async () => {
+    mockNetwork({kind:'proposal',text:'Passa a In Progress dopo conferma.',
+      operation:{kind:'status',activity_id:baseActivity.id,status:'in_progress'}})
+    const response=await assistant({request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Sposta questa user story "Story reale" inprogress',history:[]})}),env})
+    expect(response.status).toBe(200)
+    expect(await response.json()).toMatchObject({turn:{kind:'proposal',proposal:{action:{kind:'status',status:'in_progress'}}}})
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).includes('apply_offline_operation'))).toBe(false)
+  })
+  it('spiega una validazione di stato fallita dopo il costo, senza errore di disponibilità',async () => {
+    mockNetwork({kind:'proposal',operation:{kind:'status',activity_id:baseActivity.id,status:'done'}})
+    const response=await assistant({request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},
+      body:JSON.stringify({text:'Sposta questa user story "Story reale"',history:[]})}),env})
+    expect(response.status).toBe(422)
+    expect(await response.json()).toMatchObject({error:'Stato non dichiarato dall’utente'})
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/rpc/finish_ai_usage'))).toBe(true)
+  })
   it('non contatta OpenAI se reserve_ai_usage restituisce HTTP 204 senza JSON',async () => {
     const log=vi.spyOn(console,'error').mockImplementation(() => undefined)
     const calls=mockNetwork({kind:'query',topic:'current'},'no_content')
@@ -152,7 +171,7 @@ describe('Pages Functions AI con API simulate',() => {
     mockNetwork({kind:'proposal',operation:{kind:'archive',activity_id:baseActivity.id}})
     const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',headers:{authorization:'Bearer user-token','content-type':'application/json'},
       body:JSON.stringify({text:'Archivia',history:[]})}),env })
-    expect(response.status).toBe(503)
+    expect(response.status).toBe(422)
   })
   it('mostra costo e blocca audio vuoto prima del provider',async () => {
     const calls=mockNetwork({kind:'message',text:'ok'})

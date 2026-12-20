@@ -3,8 +3,13 @@ const owner='00000000-0000-0000-0000-000000000041'
 const user={ id:owner,email:'owner@example.test',aud:'authenticated',role:'authenticated',app_metadata:{},user_metadata:{},created_at:'2026-01-01T00:00:00Z' }
 const token=`${Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('base64url')}.${Buffer.from(JSON.stringify({sub:owner,role:'authenticated',exp:Math.floor(Date.now()/1000)+3600})).toString('base64url')}.signature`
 const story={ id:'00000000-0000-0000-0000-000000000042',owner_id:owner,title:'Story esistente',description:'',type:'story',parent_id:null,priority:'high',rank:1024,status:'todo',estimate_points:5,estimate_minutes:null,due_date:null,archived_at:null,legacy_wip:false,created_at:'',updated_at:'',sync_version:1 }
-async function setup(page: Page) {
-  const state={ activities:[{...story}], sprints:[] as unknown[],links:[] as unknown[],sessions:[] as unknown[],
+async function setup(page: Page, withActive=false) {
+  const active={...story,id:'00000000-0000-0000-0000-000000000043',title:'Task corrente',
+    type:'task',status:'in_progress',estimate_points:null,estimate_minutes:60}
+  const activeSession={id:'00000000-0000-0000-0000-000000000044',owner_id:owner,activity_id:active.id,
+    sprint_id:null,started_at:new Date(Date.now()-60000).toISOString(),ended_at:null as string|null}
+  const state={ activities:withActive ? [{...story},active] : [{...story}], sprints:[] as unknown[],links:[] as unknown[],
+    sessions:(withActive ? [activeSession] : []) as Array<typeof activeSession>,
     operations:[] as Array<{p_kind:string;p_data:Record<string,unknown>}>, turn:null as unknown,
     assistantCalls:0,transcripts:0,budgetExhausted:false }
   await page.route('https://example.supabase.co/**',async route => {
@@ -21,7 +26,17 @@ async function setup(page: Page) {
       const op=route.request().postDataJSON(); state.operations.push(op)
       if (op.p_kind==='activity_create') state.activities.push({ ...story,...op.p_data.fields,id:op.p_data.id,rank:1024+state.activities.length*1024 })
       if (op.p_kind==='activity_update') Object.assign(state.activities.find(item => item.id===op.p_data.id) ?? {},op.p_data.fields)
-      if (op.p_kind==='transition') Object.assign(state.activities.find(item => item.id===op.p_data.activity_id) ?? {},{status:op.p_data.status})
+      if (op.p_kind==='transition') {
+        const targetId=String(op.p_data.activity_id)
+        const status=String(op.p_data.status)
+        if (status==='in_progress') {
+          state.activities.filter(item => item.status==='in_progress' && item.id!==targetId).forEach(item => { item.status='todo' })
+          state.sessions.filter(item => !item.ended_at).forEach(item => { item.ended_at=String(op.p_data.at) })
+          state.sessions.push({id:String(op.p_data.new_session_id),owner_id:owner,activity_id:targetId,
+            sprint_id:null,started_at:String(op.p_data.at),ended_at:null})
+        }
+        Object.assign(state.activities.find(item => item.id===targetId) ?? {},{status})
+      }
       return reply({status:'applied'})
     }
     return route.fulfill({status:404,body:'{}'})
@@ -108,6 +123,29 @@ test('proposta obsoleta richiede una nuova conferma dopo la modifica remota',asy
   await expect(page.getByRole('button',{name:'Conferma proposta'})).toBeDisabled()
   await expect(page.getByText('I dati dell’attività sono cambiati.')).toBeVisible()
   expect(state.operations).toHaveLength(0)
+})
+
+test('proposta di stato richiede conferma WIP e usa la transizione con timer',async ({page}) => {
+  const state=await setup(page,true)
+  await page.getByRole('button',{name:'Assistente AI'}).click()
+  state.turn={kind:'proposal',text:'Propongo In Progress.',proposal:{id:'proposal-status',
+    base:[{id:story.id,version:1}],createdAt:new Date().toISOString(),
+    action:{kind:'status',activityId:story.id,status:'in_progress'}}}
+  await page.getByLabel('Scrivi all’assistente').fill('Sposta "Story esistente" inprogress')
+  await page.getByRole('button',{name:'Invia'}).click()
+  await expect(page.getByRole('region',{name:'Proposta AI'})).toBeVisible()
+  expect(state.operations.filter(op => op.p_kind==='transition')).toHaveLength(0)
+  page.once('dialog',async dialog => { expect(dialog.message()).toContain('Task corrente'); await dialog.dismiss() })
+  await page.getByRole('button',{name:'Conferma proposta'}).click()
+  expect(state.operations.filter(op => op.p_kind==='transition')).toHaveLength(0)
+  page.once('dialog',async dialog => { expect(dialog.message()).toContain('Task corrente'); await dialog.accept() })
+  await page.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(() => state.operations.filter(op => op.p_kind==='transition').length).toBe(1)
+  expect(state.operations.find(op => op.p_kind==='transition')?.p_data).toMatchObject({activity_id:story.id,status:'in_progress'})
+  expect(state.operations.find(op => op.p_kind==='transition')?.p_data.new_session_id).toBeTruthy()
+  expect(state.activities.find(item => item.title==='Task corrente')?.status).toBe('todo')
+  expect(state.sessions.filter(item => !item.ended_at)).toHaveLength(1)
+  expect(state.sessions.find(item => !item.ended_at)?.activity_id).toBe(story.id)
 })
 
 test('voce simulata su viewport Android lascia trascrizione correggibile',async ({page}) => {
