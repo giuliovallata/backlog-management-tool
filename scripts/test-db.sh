@@ -42,10 +42,12 @@ apply_sql_file increment02test supabase/migrations/20260101000006_ai_budget.sql
 apply_sql_file increment02test supabase/migrations/20260101000007_ai_budget_hardening.sql
 apply_sql_file increment02test supabase/migrations/20260101000008_ai_usage_verification.sql
 apply_sql_file increment02test supabase/migrations/20260101000008_ai_usage_verification.sql
+apply_sql_file increment02test supabase/migrations/20260101000009_strategic_management.sql
 apply_sql_file increment02test supabase/tests/increment_03.sql
 apply_sql_file increment02test supabase/tests/bug_003.sql
 apply_sql_file increment02test supabase/tests/increment_04_budget.sql
 apply_sql_file increment02test supabase/tests/tech_007.sql
+apply_sql_file increment02test supabase/tests/increment_05.sql
 
 for file in supabase/tests/bootstrap_local.sql supabase/migrations/20260101000000_increment_01.sql \
   supabase/migrations/20260101000001_activity_grants.sql supabase/migrations/20260101000002_sprints.sql \
@@ -60,6 +62,7 @@ apply_sql_file increment02legacy supabase/migrations/20260101000006_ai_budget.sq
 apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_before.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000007_ai_budget_hardening.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000008_ai_usage_verification.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000009_strategic_management.sql
 apply_sql_file increment02legacy supabase/tests/increment_04_upgrade_after.sql
 apply_sql_file increment02legacy supabase/tests/increment_03_upgrade_after.sql
 
@@ -120,6 +123,23 @@ wait "$second_pid"
 if ! (grep -q 'reserved' "$output_a" && grep -q 'budget_exhausted' "$output_b") &&
    ! (grep -q 'reserved' "$output_b" && grep -q 'budget_exhausted' "$output_a"); then
   echo 'Le riserve AI concorrenti hanno superato il budget' >&2
+  exit 1
+fi
+run_strategy_update() {
+  local operation_id="$1"
+  local title="$2"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000101',false); select public.apply_strategic_operation('$operation_id','strategy_update',jsonb_build_object('id','60000000-0000-0000-0000-000000000102','fields',jsonb_build_object('title','$title')),'{\"version\":1,\"fields\":{\"title\":\"Annual\"}}'::jsonb);"
+}
+run_strategy_update '40000000-0000-0000-0000-000000000201' 'Device A' > "$output_a" &
+first_pid=$!
+run_strategy_update '40000000-0000-0000-0000-000000000202' 'Device B' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+if ! (grep -q 'applied' "$output_a" && grep -q 'field_conflict' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'field_conflict' "$output_a"); then
+  echo 'Le modifiche strategiche concorrenti non hanno segnalato il conflitto' >&2
   exit 1
 fi
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

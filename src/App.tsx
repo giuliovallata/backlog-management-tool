@@ -1,17 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, offlineClient, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
+import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
 import type { SyncStatus } from './offline/client'
 import { formatHours, formatStoryPoints, movedIds, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
 import AssistantPanel from './assistant/AssistantPanel'
+import StrategicPanel, { ActivityStrategyLinks } from './StrategicPanel'
+import { emptyStrategy, type StrategySnapshot } from './strategy'
 import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
 import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 
-function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, onSaved, onStatusChange }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; ownerId: string; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean> }) {
+function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, onClose, onSaved, onStatusChange, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onOpenStrategy: () => void }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const [hours, setHours] = useState(formatHours(activity?.estimate_minutes ?? null))
   const [hoursDirty, setHoursDirty] = useState(false)
@@ -73,6 +75,7 @@ function Editor({ activity, stories, sessions, allActivities, ownerId, onClose, 
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
           <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
         </section>}
+        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} onOpen={onOpenStrategy}/>}
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
       </form>
@@ -87,7 +90,8 @@ export default function App() {
   const [sprints, setSprints] = useState<Sprint[]>([])
   const [links, setLinks] = useState<SprintActivity[]>([])
   const [sessions, setSessions] = useState<TimeSession[]>([])
-  const [view, setView] = useState<'product' | 'sprint' | 'history'>('sprint')
+  const [strategy, setStrategy] = useState<StrategySnapshot>(emptyStrategy)
+  const [view, setView] = useState<'product' | 'sprint' | 'strategy' | 'history'>('sprint')
   const [legacyChoice, setLegacyChoice] = useState('')
   const [editor, setEditor] = useState<Activity | 'new' | null>(null)
   const [error, setError] = useState('')
@@ -115,9 +119,9 @@ export default function App() {
 
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current
-    const [activities, nextSprints, nextLinks, nextSessions] = await Promise.all([listActivities(), listSprints(), listSprintActivities(), listSessions()])
+    const [activities, nextSprints, nextLinks, nextSessions, nextStrategy] = await Promise.all([listActivities(), listSprints(), listSprintActivities(), listSessions(), listStrategy()])
     if (sequence !== refreshSequence.current) return
-    setItems(sortActivities(activities)); setSprints(nextSprints); setLinks(nextLinks); setSessions(nextSessions)
+    setItems(sortActivities(activities)); setSprints(nextSprints); setLinks(nextLinks); setSessions(nextSessions); setStrategy(nextStrategy)
   }, [])
   useEffect(() => {
     if (!supabase || !offlineClient) return
@@ -221,7 +225,7 @@ export default function App() {
   const visible = items.filter(item => !item.archived_at)
   const stories = visible.filter(item => item.type === 'story')
   const legacy = visible.filter(item => item.legacy_wip)
-  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
+  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => setView('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
     {pwaAvailable && <div className="update-banner" role="status">Nuova versione disponibile. {pwaDismissed ? <button className="quiet" onClick={() => setPwaDismissed(false)}>Mostra aggiornamento</button> : <><button disabled={Boolean(editor) || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing'} onClick={() => void activatePwaUpdate().catch(cause => setError(cause instanceof Error ? cause.message : 'Aggiornamento non riuscito'))}>Aggiorna ora</button><button className="quiet" onClick={() => setPwaDismissed(true)}>Più tardi</button>{(editor || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing') && <span>Concludi l’attività in corso prima di aggiornare.</span>}</>}</div>}
     <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
     {offlineClient && <ConflictPanel client={offlineClient} report={setError}/>}
@@ -230,8 +234,8 @@ export default function App() {
     {view === 'product' ? <main className="content"><div className="heading"><div><p className="eyebrow">PRODUCT BACKLOG</p><h1>Le tue attività</h1><p>Organizza il lavoro per priorità e apri le schede per modificarlo.</p></div><button onClick={() => setEditor('new')}>+ Nuova attività</button></div>
       {visible.length === 0 && <div className="empty"><h2>Il backlog è vuoto</h2><p>Crea una User Story o un Task per iniziare.</p></div>}
       {priorities.map(priority => { const group = visible.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => <article className="card" key={item.id}><div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div><h3>{item.title}</h3>{item.parent_id && <p>↳ {stories.find(story => story.id === item.parent_id)?.title ?? 'User Story'}</p>}{item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}</div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === group.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div></article>)}</div></section> })}
-    </main> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor}/>}
+    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor}/>}
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
-      snapshot={{ activities:items,sprints,links,sessions }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
-    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus}/>}</div>
+      snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}</div>
 }

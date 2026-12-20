@@ -1,11 +1,15 @@
 import { parseQuarterHours, parseStoryPoints, priorities, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
 import type { Snapshot } from '../offline/model'
 import { answerQuery } from './consult'
+import { validateNode, type StrategicNode } from '../strategy'
 
 export type ProposedCreate = { kind: 'create'; root: ActivityInput; children: ActivityInput[] }
 export type ProposedUpdate = { kind: 'update'; activityId: string; fields: Partial<ActivityInput> }
 export type ProposedStatus = { kind: 'status'; activityId: string; status: Status }
-export type ProposedAction = ProposedCreate | ProposedUpdate | ProposedStatus
+export type ProposedStrategy = { kind: 'strategy'; operation: 'create' | 'update' | 'value' | 'link';
+  node?: StrategicNode; nodeId?: string; fields?: Partial<StrategicNode>; value?: number | null;
+  qualitative?: string | null; activityId?: string; linkAction?: 'add' | 'remove' }
+export type ProposedAction = ProposedCreate | ProposedUpdate | ProposedStatus | ProposedStrategy
 export type Proposal = { id: string; action: ProposedAction; base: { id: string; version: number }[]; createdAt: string }
 export type AssistantTurn = { kind: 'message' | 'question' | 'answer' | 'suggestion'; text: string; proposal?: never }
   | { kind: 'proposal'; text: string; proposal: Proposal }
@@ -98,6 +102,76 @@ function target(snapshot: Snapshot, value: unknown): Activity {
   if (!activity) throw new AssistantOutputError('Attività non disponibile; specifica quale intendi')
   return activity
 }
+function strategicTarget(snapshot: Snapshot, value: unknown): StrategicNode {
+  const node = snapshot.strategy?.nodes.find(item => item.id === value && !item.archived_at)
+  if (!node) throw new AssistantOutputError('Obiettivo non disponibile; specifica quale intendi')
+  return node
+}
+function declared(value: unknown, userText: string): boolean {
+  if (value === null || value === undefined || value === '') return true
+  const raw = String(value)
+  return userText.includes(raw) || userText.includes(raw.replace('.', ','))
+}
+function strategyAction(operation: Record<string, unknown>, snapshot: Snapshot, userText: string): { action: ProposedStrategy; base: Proposal['base'] } {
+  if (operation.kind === 'strategy_create') {
+    const raw = record(operation.fields)
+    if (!raw || !['vision','annual','objective','kr'].includes(String(raw.kind))) throw new AssistantOutputError('Tipo strategico non valido')
+    const kind = raw.kind as StrategicNode['kind']
+    const title = str(raw.title,200)
+    if (!title) throw new AssistantOutputError('Titolo mancante')
+    const parent = kind === 'vision' ? null : strategicTarget(snapshot,raw.parent_id)
+    if (['year','quarter','baseline','target','weight','due_date'].some(key => raw[key] != null && !declared(raw[key],userText))) throw new AssistantOutputError('Periodo o valore non dichiarato dall’utente')
+    if (kind === 'kr' && (!/manual|conversazional|automatic/i.test(userText) ||
+      !/crescent|decrescent|binari/i.test(userText))) throw new AssistantOutputError('Specifica direzione e modalità del KR')
+    if (raw.mode === 'automatic' &&
+      (raw.auto_metric === 'hours' && !/or[ea]|tempo/i.test(userText) ||
+       raw.auto_metric === 'done_count' && !/done|completat/i.test(userText))) throw new AssistantOutputError('Regola automatica non dichiarata')
+    const node: StrategicNode = { id: crypto.randomUUID(), owner_id: parent?.owner_id ?? snapshot.activities[0]?.owner_id ?? '', kind,
+      parent_id: parent?.id ?? null,title,description:optional(raw.description,5000),year:raw.year == null ? parent?.year ?? null : Number(raw.year),
+      quarter:raw.quarter == null ? parent?.quarter ?? null : Number(raw.quarter),
+      horizon:typeof raw.horizon === 'string' ? raw.horizon : null, expected_result:typeof raw.expected_result === 'string' ? raw.expected_result : null,
+      metric:typeof raw.metric === 'string' ? raw.metric : null,unit:typeof raw.unit === 'string' ? raw.unit : null,
+      baseline:raw.baseline == null ? null : Number(raw.baseline),target:raw.target == null ? null : Number(raw.target),
+      current_value:null,qualitative:null,direction:kind === 'kr' ? raw.direction as StrategicNode['direction'] : null,
+      mode:kind === 'kr' ? raw.mode as StrategicNode['mode'] : null,
+      auto_metric:raw.mode === 'automatic' ? raw.auto_metric as StrategicNode['auto_metric'] : null,
+      due_date:typeof raw.due_date === 'string' ? raw.due_date : null,weight:raw.weight == null ? 1 : Number(raw.weight),
+      weighted:Boolean(raw.weighted),archived_at:null,created_at:new Date().toISOString(),updated_at:new Date().toISOString(),sync_version:1 }
+    const issue=validateNode(node,snapshot.strategy?.nodes ?? [])
+    if (issue) throw new AssistantOutputError(issue)
+    return {action:{kind:'strategy',operation:'create',node},base:parent ? [{id:parent.id,version:parent.sync_version}] : []}
+  }
+  const node=strategicTarget(snapshot,operation.node_id)
+  const base=[{id:node.id,version:node.sync_version}]
+  if (operation.kind === 'strategy_update') {
+    const raw=record(operation.fields)
+    const allowed=['title','description','parent_id','year','quarter','horizon','expected_result','metric','unit','baseline','target','direction','mode','auto_metric','due_date','weight','weighted']
+    if (!raw || !Object.keys(raw).length || Object.keys(raw).some(key => !allowed.includes(key))) throw new AssistantOutputError('Modifica strategica non valida')
+    if (['year','quarter','baseline','target','weight','due_date'].some(key => key in raw && !declared(raw[key],userText))) throw new AssistantOutputError('Valore non dichiarato dall’utente')
+    if ('auto_metric' in raw && !/automatic|ore|done|completat/i.test(userText)) throw new AssistantOutputError('Regola automatica non dichiarata')
+    const fields=raw as Partial<StrategicNode>
+    if ((fields.year !== undefined && fields.year !== node.year || fields.quarter !== undefined && fields.quarter !== node.quarter) &&
+      snapshot.strategy?.nodes.some(item => item.parent_id === node.id)) throw new AssistantOutputError('Modifica prima il periodo dei discendenti')
+    const issue=validateNode({...node,...fields},snapshot.strategy?.nodes.filter(item => item.id!==node.id) ?? [])
+    if (issue) throw new AssistantOutputError(issue)
+    return {action:{kind:'strategy',operation:'update',nodeId:node.id,fields},base}
+  }
+  if (operation.kind === 'strategy_value') {
+    if (!['annual','kr'].includes(node.kind) || node.kind === 'kr' && node.mode === 'automatic') throw new AssistantOutputError('Il valore derivato non può essere inserito manualmente')
+    if (!declared(operation.value,userText)) throw new AssistantOutputError('Valore non dichiarato dall’utente')
+    const value=operation.value === null ? null : Number(operation.value)
+    if (value !== null && !Number.isFinite(value) || node.direction === 'binary' && value !== null && ![0,1].includes(value)) throw new AssistantOutputError('Valore non valido')
+    return {action:{kind:'strategy',operation:'value',nodeId:node.id,value,qualitative:typeof operation.qualitative==='string' ? operation.qualitative : null},base}
+  }
+  if (operation.kind === 'strategy_link') {
+    if (node.kind !== 'kr' || !['add','remove'].includes(String(operation.link_action))) throw new AssistantOutputError('Collegamento non valido')
+    if (!/colleg|associ|scolleg|rimuovi.*link/i.test(userText)) throw new AssistantOutputError('Collegamento non richiesto esplicitamente')
+    const activity=target(snapshot,operation.activity_id)
+    if (activity.type === 'subtask') throw new AssistantOutputError('Collega la User Story: i Subtask ereditano il link')
+    return {action:{kind:'strategy',operation:'link',nodeId:node.id,activityId:activity.id,linkAction:operation.link_action as 'add'|'remove'},base}
+  }
+  throw new AssistantOutputError('Operazione strategica non consentita')
+}
 export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: string): AssistantTurn {
   const value = record(raw)
   if (!value) throw new AssistantOutputError('Risposta AI non valida')
@@ -113,8 +187,9 @@ export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: s
     return { kind: value.kind, text }
   }
   if (value.kind === 'query') {
-    if (!['overview','current','blocked','incomplete','capacity','history','sessions','priorities','activity'].includes(String(value.topic))) throw new AssistantOutputError('Consultazione non valida')
-    return { kind: 'answer', text: answerQuery(String(value.topic), snapshot, typeof value.activity_id === 'string' ? value.activity_id : undefined) }
+    if (!['overview','current','blocked','incomplete','capacity','history','sessions','priorities','activity','strategy','strategy_history'].includes(String(value.topic))) throw new AssistantOutputError('Consultazione non valida')
+    return { kind: 'answer', text: answerQuery(String(value.topic), snapshot,
+      typeof (String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) === 'string' ? String(String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) : undefined) }
   }
   if (value.kind !== 'proposal') throw new AssistantOutputError('Tipo di risposta AI non valido')
   const operation = record(value.operation)
@@ -169,6 +244,9 @@ export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: s
     }
     base = [{ id: activity.id, version: activity.sync_version ?? 1 }]
     action = { kind: 'status', activityId: activity.id, status: proposed }
+  } else if (String(operation.kind).startsWith('strategy_')) {
+    const result=strategyAction(operation,snapshot,userText)
+    action=result.action; base=result.base
   } else throw new AssistantOutputError('Operazione AI non consentita')
   return { kind: 'proposal', text: text || 'Controlla la proposta prima di applicarla.',
     proposal: { id: crypto.randomUUID(), action, base, createdAt: new Date().toISOString() } }

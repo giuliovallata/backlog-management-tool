@@ -24,6 +24,7 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/sprints') return json(state.sprints)
     if (url.pathname === '/rest/v1/sprint_activities') return json(state.links)
     if (url.pathname === '/rest/v1/time_sessions') return json(state.sessions)
+    if (['/rest/v1/strategic_nodes','/rest/v1/strategic_links','/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(url.pathname)) return json([])
     if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
       const input = route.request().postDataJSON()
       state.timeResolution = input

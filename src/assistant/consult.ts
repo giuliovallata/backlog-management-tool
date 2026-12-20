@@ -1,10 +1,25 @@
 import { priorityLabels, sortActivities } from '../domain'
 import type { Snapshot } from '../offline/model'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState } from '../sprint'
+import { krProgress, objectiveProgress } from '../strategy'
 
 export function answerQuery(topic: string, snapshot: Snapshot, activityId?: string): string {
   const visible = sortActivities(snapshot.activities.filter(item => !item.archived_at))
   const active = snapshot.sprints.find(item => sprintState(item) === 'active')
+  if (topic === 'strategy' || topic === 'strategy_history') {
+    const nodes = snapshot.strategy?.nodes ?? []
+    const current = topic === 'strategy_history' ? nodes : nodes.filter(item => !item.archived_at)
+    if (!current.length) return 'Nessuna visione o obiettivo strategico registrato.'
+    const selected = activityId ? nodes.filter(item => item.id === activityId) : current.slice(0,30)
+    if (!selected.length) return 'Elemento strategico non disponibile: indica quale intendi.'
+    return selected.map(item => {
+      const progress = item.kind === 'kr' ? krProgress(item)?.raw : item.kind === 'objective' ? objectiveProgress(item.id,nodes).value : null
+      const links = item.kind === 'kr' ? snapshot.strategy?.strategicLinks.filter(link => link.kr_id === item.id && !link.removed_at) ?? [] : []
+      const linked = [...new Set(links.map(link => snapshot.activities.find(activity => activity.id === link.activity_id)?.title).filter(Boolean))]
+      const updates = snapshot.strategy?.strategicUpdates.filter(update => update.node_id === item.id).sort((a,b) => b.at.localeCompare(a.at)) ?? []
+      return `${item.kind}: ${item.title}${item.archived_at ? ' · archiviato' : ''}${item.year ? ` · ${item.year}${item.quarter ? ` Q${item.quarter}` : ''}` : ''}${progress === null || progress === undefined ? '' : ` · ${progress.toFixed(1)}%`}${item.kind === 'kr' ? ` · ${item.current_value ?? 'non misurato'} ${item.unit ?? ''} · ${item.mode}` : ''}${item.kind === 'annual' ? ` · indicatore indipendente ${item.current_value ?? 'non misurato'} ${item.unit ?? ''}` : ''}${item.qualitative ? ` · valutazione ${item.qualitative}` : ''}${linked.length ? ` · attività: ${linked.join(', ')}` : ''}${updates[0] ? ` · aggiornato ${updates[0].at} (${updates[0].origin})` : ''}`
+    }).join('\n')
+  }
   if (topic === 'current') {
     const current = visible.find(item => item.status === 'in_progress')
     return current ? `In Progress: ${current.title}.` : 'Nessuna attività è In Progress.'

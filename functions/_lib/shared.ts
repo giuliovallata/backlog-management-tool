@@ -66,16 +66,24 @@ export async function userRows<T>(env: Env, token: string, table: string): Promi
   throw new ApiError(413,'Troppi dati per la consultazione AI')
 }
 export async function loadSnapshot(env: Env, token: string, ownerId: string): Promise<Snapshot> {
-  const [activities,sprints,links,sessions] = await Promise.all([
+  const [activities,sprints,links,sessions,nodes,strategicLinks,strategicUpdates,strategicChanges] = await Promise.all([
     userRows<Snapshot['activities'][number]>(env,token,'activities'),
     userRows<Snapshot['sprints'][number]>(env,token,'sprints'),
     userRows<Snapshot['links'][number]>(env,token,'sprint_activities'),
-    userRows<Snapshot['sessions'][number]>(env,token,'time_sessions')
+    userRows<Snapshot['sessions'][number]>(env,token,'time_sessions'),
+    userRows<NonNullable<Snapshot['strategy']>['nodes'][number]>(env,token,'strategic_nodes'),
+    userRows<NonNullable<Snapshot['strategy']>['strategicLinks'][number]>(env,token,'strategic_links'),
+    userRows<NonNullable<Snapshot['strategy']>['strategicUpdates'][number]>(env,token,'strategic_updates'),
+    userRows<NonNullable<NonNullable<Snapshot['strategy']>['strategicChanges']>[number]>(env,token,'strategic_changes')
   ])
   return { activities:activities.filter(row => row.owner_id===ownerId),
     sprints:sprints.filter(row => row.owner_id===ownerId),
     links:links.filter(row => row.owner_id===ownerId),
-    sessions:sessions.filter(row => row.owner_id===ownerId) }
+    sessions:sessions.filter(row => row.owner_id===ownerId),
+    strategy:{ nodes:nodes.filter(row => row.owner_id===ownerId),
+      strategicLinks:strategicLinks.filter(row => row.owner_id===ownerId),
+      strategicUpdates:strategicUpdates.filter(row => row.owner_id===ownerId),
+      strategicChanges:strategicChanges.filter(row => row.owner_id===ownerId) } }
 }
 type BudgetRpc = 'reserve_ai_usage' | 'finish_ai_usage' | 'flag_ai_usage_unverified'
 export async function serviceRpc(env: Env, name: BudgetRpc, data: unknown, result: 'json' | 'void'): Promise<unknown> {

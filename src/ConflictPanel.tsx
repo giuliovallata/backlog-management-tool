@@ -7,7 +7,8 @@ function show(value: unknown): string {
   return typeof value === 'string' ? value : JSON.stringify(value)
 }
 function customValue(field: string, value: string): unknown {
-  if (['estimate_points','estimate_minutes'].includes(field)) return value.trim() ? Number(value.replace(',', '.')) : null
+  if (['estimate_points','estimate_minutes','baseline','target','weight','year','quarter'].includes(field)) return value.trim() ? Number(value.replace(',', '.')) : null
+  if (field === 'weighted') return value.trim().toLowerCase() === 'true'
   if (['parent_id','due_date'].includes(field)) return value.trim() || null
   return value
 }

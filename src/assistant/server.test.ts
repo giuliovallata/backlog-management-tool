@@ -31,7 +31,9 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
     if (url.endsWith('/rpc/finish_ai_usage')) return new Response(null,{status:204})
     if (url.endsWith('/rpc/flag_ai_usage_unverified')) return new Response(null,{status:204})
     if (url.includes('/activities?')) return response([baseActivity,{...baseActivity,id:'other',owner_id:'other',title:'Private other'}])
-    if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?')) return response([])
+    if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?') ||
+      url.includes('/strategic_nodes?') || url.includes('/strategic_links?') || url.includes('/strategic_updates?') ||
+      url.includes('/strategic_changes?')) return response([])
     if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun,billing_unverified:billingUnverified}])
     if (url.endsWith('/v1/chat/completions')) return response({ choices:[{message:{content:JSON.stringify(directive)}}],usage:tokens })
     if (url.endsWith('/v1/audio/transcriptions')) return response({text:'Crea un task per la verifica',usage:audioUsage})
