@@ -24,6 +24,7 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/sprints') return json(state.sprints)
     if (url.pathname === '/rest/v1/sprint_activities') return json(state.links)
     if (url.pathname === '/rest/v1/time_sessions') return json(state.sessions)
+    if (['/rest/v1/strategic_nodes','/rest/v1/strategic_links','/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(url.pathname)) return json([])
     if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
       const input = route.request().postDataJSON()
       state.timeResolution = input
@@ -155,6 +156,8 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('1 in attesa')
+  await page.locator('.app-info summary').click()
+  await expect(page.getByText('Versione 0.1.1')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()

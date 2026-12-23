@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
 const fakeUser = { id: 'user-1', email: 'owner@example.test' }
-const { signIn, signOut, rpc, list, save, remove, reorder, sprintList, linkList, sessionList, transition, regularize, unsubscribe, offlineOpen, offlineSync, offlineLock } = vi.hoisted(() => ({
+const { signIn, signOut, rpc, list, save, remove, reorder, sprintList, linkList, sessionList, strategyList, transition, regularize, unsubscribe, offlineOpen, offlineSync, offlineLock } = vi.hoisted(() => ({
   signIn: vi.fn(), signOut: vi.fn(), rpc: vi.fn(), list: vi.fn(), save: vi.fn(), remove: vi.fn(), reorder: vi.fn(),
-  sprintList: vi.fn(), linkList: vi.fn(), sessionList: vi.fn(), transition: vi.fn(), regularize: vi.fn(), unsubscribe: vi.fn(),
+  sprintList: vi.fn(), linkList: vi.fn(), sessionList: vi.fn(), strategyList: vi.fn(), transition: vi.fn(), regularize: vi.fn(), unsubscribe: vi.fn(),
   offlineOpen: vi.fn(), offlineSync: vi.fn(), offlineLock: vi.fn()
 }))
 vi.mock('./api', () => ({
@@ -16,7 +16,7 @@ vi.mock('./api', () => ({
     status: () => ({ phase: 'online', pending: 0, conflicts: 0, lastSyncAt: null, message: null, initialized: true }),
     subscribe: () => () => undefined },
   listActivities: list, saveActivity: save, deleteActivity: remove, reorderActivities: reorder,
-  listSprints: sprintList, listSprintActivities: linkList, listSessions: sessionList,
+  listSprints: sprintList, listSprintActivities: linkList, listSessions: sessionList, listStrategy: strategyList,
   transitionActivity: transition, regularizeLegacyWip: regularize
 }))
 
@@ -33,6 +33,7 @@ describe('accesso e creazione', () => {
     sprintList.mockResolvedValue([])
     linkList.mockResolvedValue([])
     sessionList.mockResolvedValue([])
+    strategyList.mockResolvedValue({ nodes: [], strategicLinks: [], strategicUpdates: [] })
     transition.mockResolvedValue({ changed: true })
     regularize.mockResolvedValue(undefined)
     save.mockResolvedValue(undefined)

@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Activity } from '../domain'
 import type { Sprint, SprintActivity, TimeSession } from '../sprint'
+import type { StrategicChange, StrategicLink, StrategicNode, StrategicUpdate } from '../strategy'
 import { applyOperation, emptySnapshot, makeOperation, type OperationKind, type Snapshot, type SyncOperation } from './model'
 import { changeDocument, readDocument, workspaceScope, type OfflineDocument } from './storage'
 
@@ -11,7 +12,7 @@ export type SyncStatus = {
 }
 
 type Listener = () => void
-type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions'
+type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes'
 export type TimeAllocation = 'remote' | 'local' | 'split_remote_first' | 'split_local_first'
 export type TimeChoice = { remote_session_id: string; allocation: TimeAllocation; cut_at: string | null }
 
@@ -32,6 +33,9 @@ function networkFailure(cause: unknown): boolean {
 }
 function touched(op: SyncOperation): string[] {
   const data = op.data
+  if (op.kind.startsWith('strategy_link_')) return [`strategy-link:${data.id}`, `strategy-node:${data.kr_id ?? ''}`, `activity:${data.activity_id ?? ''}`]
+  if (op.kind === 'strategy_create') return [`strategy-node:${data.id}`, `strategy-node:${(data.fields as Record<string,unknown>)?.parent_id ?? ''}`]
+  if (op.kind.startsWith('strategy_')) return [`strategy-node:${data.id}`]
   if (op.kind.startsWith('activity_') && op.kind !== 'activity_reorder') {
     const priority = (data.fields as Record<string, unknown> | undefined)?.priority
     return [`activity:${data.id}`, ...(priority ? [`priority:${priority}`] : [])]
@@ -48,6 +52,20 @@ function touched(op: SyncOperation): string[] {
 
 function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOperation): Snapshot {
   const data = op.data
+  if (op.kind.startsWith('strategy_')) {
+    target.strategy ??= { nodes: [], strategicLinks: [], strategicUpdates: [] }
+    if (op.kind.startsWith('strategy_link_')) {
+      const local = previous.strategy?.strategicLinks.find(item => item.id === data.id)
+      if (local) target.strategy.strategicLinks = [...target.strategy.strategicLinks.filter(item => item.id !== data.id), local]
+    } else {
+      const local = previous.strategy?.nodes.find(item => item.id === data.id)
+      if (local) target.strategy.nodes = [...target.strategy.nodes.filter(item => item.id !== data.id), local]
+      target.strategy.strategicUpdates = [...target.strategy.strategicUpdates,
+        ...(previous.strategy?.strategicUpdates.filter(item => item.operation_id === op.id) ?? [])]
+      target.strategy.strategicChanges = [...target.strategy.strategicChanges ?? [],
+        ...(previous.strategy?.strategicChanges?.filter(item => item.operation_id === op.id) ?? [])]
+    }
+  }
   const id = typeof data.activity_id === 'string' ? data.activity_id : typeof data.id === 'string' ? data.id : null
   if (id && (op.kind.startsWith('activity_') || op.kind === 'transition')) {
     const local = previous.activities.find(item => item.id === id)
@@ -143,11 +161,13 @@ export class OfflineClient {
     }
   }
   private async fetchRemote(): Promise<Snapshot> {
-    const [activities, sprints, links, sessions] = await Promise.all([
+    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges] = await Promise.all([
       this.rows<Activity>('activities'), this.rows<Sprint>('sprints'),
-      this.rows<SprintActivity>('sprint_activities'), this.rows<TimeSession>('time_sessions')
+      this.rows<SprintActivity>('sprint_activities'), this.rows<TimeSession>('time_sessions'),
+      this.rows<StrategicNode>('strategic_nodes'), this.rows<StrategicLink>('strategic_links'), this.rows<StrategicUpdate>('strategic_updates'),
+      this.rows<StrategicChange>('strategic_changes')
     ])
-    return { activities, sprints, links, sessions }
+    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges } }
   }
   private async authorized(): Promise<void> {
     const { data: userData, error: userError } = await this.supabase.auth.getUser()
@@ -186,7 +206,11 @@ export class OfflineClient {
         if (op.status === 'conflict' || resources.some(resource => blocked.has(resource))) {
           resources.forEach(resource => blocked.add(resource)); continue
         }
-        const { data, error, status } = op.kind === 'session_reconcile_many'
+        const { data, error, status } = op.kind.startsWith('strategy_')
+          ? await this.supabase.rpc('apply_strategic_operation', {
+            p_operation_id: op.id, p_kind: op.kind, p_data: op.data, p_expected: op.expected
+          })
+          : op.kind === 'session_reconcile_many'
           ? await this.supabase.rpc('reconcile_offline_sessions', {
             p_operation_id: op.id, p_data: op.data, p_expected: op.expected
           })
@@ -324,12 +348,13 @@ export class OfflineClient {
     if (!scope || !ownerId) throw new Error('Sessione locale non disponibile')
     this.document = await changeDocument(scope, ownerId, current => {
       const op = current.operations.find(item => item.id === operationId)
-      if (!op || op.kind !== 'activity_update' || op.status !== 'conflict' || op.conflict?.reason !== 'field_conflict') throw new Error('Conflitto non disponibile')
+      if (!op || !['activity_update','strategy_update'].includes(op.kind) || op.status !== 'conflict' || op.conflict?.reason !== 'field_conflict') throw new Error('Conflitto non disponibile')
       const originalLocal = structuredClone(op.data)
       const conflicts = op.conflict.fields as Record<string, { base: unknown; local: unknown; remote: unknown }>
       const fields = { ...(op.data.fields as Record<string, unknown>) }
       const expected = { ...(op.expected.fields as Record<string, unknown>) }
-      const local = current.view.activities.find(item => item.id === op.data.id)
+      const local = op.kind === 'strategy_update' ? current.view.strategy?.nodes.find(item => item.id === op.data.id)
+        : current.view.activities.find(item => item.id === op.data.id)
       for (const [field, values] of Object.entries(conflicts)) {
         const choice = choices[field]
         if (!choice) throw new Error(`Scegli il valore per ${field}`)

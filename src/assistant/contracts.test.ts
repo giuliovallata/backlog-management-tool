@@ -7,6 +7,47 @@ const snapshot: Snapshot = { activities:[{ id:'00000000-0000-0000-0000-000000000
   priority:'high',rank:1024,status:'in_progress',estimate_points:5,estimate_minutes:null,due_date:null,created_at:'',updated_at:'',archived_at:null,legacy_wip:false,sync_version:3 }],
   sprints:[],links:[],sessions:[] }
 describe('contratti assistente', () => {
+  it('propone una visione e consulta il registro strategico senza scritture', () => {
+    const turn=parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{kind:'vision',title:'Salute sostenibile',description:'Orizzonte personale'}}},
+      snapshot,'Definisci la visione Salute sostenibile')
+    expect(turn.kind).toBe('proposal')
+    if (turn.kind==='proposal') expect(turn.proposal.action).toMatchObject({kind:'strategy',operation:'create',node:{title:'Salute sostenibile'}})
+    const vision={...(turn.kind==='proposal' && turn.proposal.action.kind==='strategy' ? turn.proposal.action.node : null)}
+    const withVision={...snapshot,strategy:{nodes:[vision as NonNullable<Snapshot['strategy']>['nodes'][number]],strategicLinks:[],strategicUpdates:[]}}
+    expect(parseAssistantTurn({kind:'query',topic:'strategy',text:'Falso'},withVision,'Qual è la visione?')).toMatchObject({kind:'answer',text:expect.stringContaining('Salute sostenibile')})
+  })
+  it('rifiuta valori strategici non dichiarati e modifiche a campi fuori allowlist', () => {
+    const created=parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{kind:'vision',title:'Direzione'}}},snapshot,'Crea la visione Direzione')
+    if (created.kind!=='proposal' || created.proposal.action.kind!=='strategy' || !created.proposal.action.node) throw new Error('Fixture')
+    const visionId=created.proposal.action.node.id
+    const withVision={...snapshot,strategy:{nodes:[created.proposal.action.node],strategicLinks:[],strategicUpdates:[]}}
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{kind:'annual',parent_id:visionId,title:'Anno',year:2028}}},
+      withVision,'Crea obiettivo annuale')).toThrow('non dichiarato')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_update',node_id:visionId,fields:{owner_id:'other'}}},
+      withVision,'Modifica la visione')).toThrow('non valida')
+  })
+  it('eredita il periodo KR, accetta il peso default e chiede solo la direzione mancante', () => {
+    const vision={id:'vision',owner_id:'owner',kind:'vision',parent_id:null,title:'Visione',description:'',year:null,quarter:null,
+      horizon:null,expected_result:null,metric:null,unit:null,baseline:null,target:null,current_value:null,qualitative:null,
+      direction:null,mode:null,auto_metric:null,due_date:null,weight:1,weighted:false,archived_at:null,created_at:'',updated_at:'',sync_version:1} as const
+    const annual={...vision,id:'annual',kind:'annual' as const,parent_id:vision.id,title:'Anno',year:2028}
+    const objective={...vision,id:'objective',kind:'objective' as const,parent_id:annual.id,title:'Aumentare la visibilità online',year:2028,quarter:2}
+    const strategic={...snapshot,strategy:{nodes:[vision,annual,objective],strategicLinks:[],strategicUpdates:[]}} as Snapshot
+    const fields={kind:'kr',parent_id:objective.id,title:'Pubblicare contenuti',metric:'Contenuti pubblicati',unit:'Contenuti',
+      baseline:0,target:10,year:2028,quarter:2,weight:1,mode:'conversational',direction:'increase'}
+    const original='Crea un Key Result nell’Objective Aumentare la visibilità online, chiamato Pubblicare contenuti, con metrica Contenuti pubblicati, unità Contenuti, baseline 0, target 10 e modalità conversazionale.'
+    const missing=parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields}},strategic,original)
+    expect(missing).toEqual({kind:'question',text:'La metrica del Key Result deve crescere, diminuire o essere binaria?'})
+    const declared=`${original}\nCrescente.`
+    const turn=parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields}},strategic,declared)
+    expect(turn.kind).toBe('proposal')
+    if (turn.kind==='proposal' && turn.proposal.action.kind==='strategy') expect(turn.proposal.action.node).toMatchObject({year:2028,quarter:2,weight:1,target:10})
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{...fields,quarter:3}}},strategic,declared)).toThrow('Periodo non coerente')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{...fields,target:11}}},strategic,declared)).toThrow('non dichiarato')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{...fields,baseline:10,target:0,direction:'decrease'}}},
+      strategic,`${original}\nDecrescente`)).toThrow('non dichiarato')
+    expect(() => parseAssistantTurn({kind:'proposal',operation:{kind:'strategy_create',fields:{...fields,weight:2}}},strategic,declared)).toThrow('non dichiarato')
+  })
   it('prepara una Story e figli selezionabili senza inventare stime', () => {
     const turn=parseAssistantTurn({ kind:'proposal',operation:{ kind:'create',root:{ type:'story',title:'Accesso mobile',description:'Login',priority:'high',estimate:null,
       acceptance_criteria:['Dato un account valido, quando accedo, vedo il backlog'] },children:[{ type:'subtask',title:'Schermata login',description:'',estimate:null }] } },

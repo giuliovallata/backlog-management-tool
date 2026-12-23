@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { createActivity, offlineClient, saveActivity, transitionActivity } from '../api'
+import { addStrategicLink, createActivity, createStrategicNode, offlineClient, removeStrategicLink, saveActivity, transitionActivity, updateStrategicNode, updateStrategicValue } from '../api'
 import { formatHours, formatStoryPoints, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, validateActivity, type ActivityInput, type Priority } from '../domain'
 import type { Snapshot } from '../offline/model'
 import type { SyncStatus } from '../offline/client'
 import { askAssistant, fetchUsage, transcribe } from './client'
 import { encodePcmWav } from './audio'
 import type { AssistantTurn, ChatLine, Proposal, ProposedAction, UsageStatus } from './contracts'
+import { validateNode } from '../strategy'
+import StrategyProposalCard from './StrategyProposalCard'
 
 type Props = { open: boolean; onClose: () => void; ownerId: string; snapshot: Snapshot;
   syncStatus: SyncStatus; refresh: () => Promise<void>; onWorkingChange: (working: boolean) => void }
 type Progress = { proposalId: string; rootId: string; childIds: string[]; done: Set<string> }
 const money = (micro: number) => new Intl.NumberFormat('it-IT', { style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:4 }).format(micro/1_000_000)
-function proposalTitle(action: ProposedAction): string { return action.kind==='create' ? 'Crea attività' : action.kind==='update' ? 'Modifica attività' : 'Cambia stato' }
+function proposalTitle(action: ProposedAction): string { return action.kind==='create' ? 'Crea attività' : action.kind==='update' ? 'Modifica attività' : action.kind==='status' ? 'Cambia stato' : 'Gestione strategica' }
 function fieldLabel(key: string): string { return ({ title:'Titolo',description:'Descrizione',priority:'Priorità',estimate_points:'Stima SP',estimate_minutes:'Stima minuti',due_date:'Scadenza' } as Record<string,string>)[key] ?? key }
-
 export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatus,refresh,onWorkingChange }: Props) {
   const [lines,setLines] = useState<ChatLine[]>([])
   const [input,setInput] = useState('')
@@ -55,7 +56,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     stream.current?.getTracks().forEach(track => track.stop())
     void context.current?.close()
   }, [])
-  const stale = Boolean(proposal?.base.some(base => snapshot.activities.find(item => item.id===base.id)?.sync_version !== base.version ||
+  const stale = Boolean(proposal?.base.some(base => (snapshot.activities.find(item => item.id===base.id)?.sync_version ?? snapshot.strategy?.nodes.find(item => item.id===base.id)?.sync_version) !== base.version ||
     offlineClient?.conflicts().some(op => JSON.stringify(op.data).includes(base.id))))
 
   function stopAudio(cancel: boolean) {
@@ -153,11 +154,11 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     setDraft(previous => previous?.action.kind==='status' ? { ...previous,action:{ ...previous.action,status } } : previous)
   }
   function reject() { setProposal(null); setDraft(null); setOutcomes({}); progress.current=null }
-  async function apply() {
+  async function apply(actionOverride?: ProposedAction) {
     if (!draft || !proposal || applying.current || stale || offline) return
     applying.current=true; setBusy(true); setError('')
     try {
-      const action=draft.action
+      const action=actionOverride ?? draft.action
       if (action.kind==='create') {
         const state = progress.current?.proposalId===proposal.id ? progress.current : {
           proposalId:proposal.id,rootId:crypto.randomUUID(),childIds:action.children.map(() => crypto.randomUUID()),done:new Set<string>() }
@@ -197,7 +198,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         if (validation) throw new Error(validation)
         await saveActivity(next,ownerId,current.id)
         setError('Modifica salvata localmente; attendi la conferma remota.')
-      } else {
+      } else if (action.kind==='status') {
         const current=snapshot.activities.find(item => item.id===action.activityId && !item.archived_at)
         if (!current) throw new Error('Attività non più disponibile')
         let result=await transitionActivity(current.id,action.status)
@@ -207,6 +208,40 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         }
         if (!result.changed) setError('Lo stato era già aggiornato.')
         else setError('Stato salvato localmente; attendi la conferma remota.')
+      } else {
+        if (action.operation==='create') {
+          const node=action.node
+          if (!node || node.owner_id!==ownerId || node.current_value!==null) throw new Error('Proposta strategica non valida')
+          const issue=validateNode(node,snapshot.strategy?.nodes ?? [])
+          if (issue) throw new Error(issue)
+          const { id: _id, owner_id: _owner, archived_at: _archive, created_at: _created, updated_at: _updated, sync_version: _version, ...fields }=node
+          void [_id,_owner,_archive,_created,_updated,_version]
+          await createStrategicNode(fields,ownerId)
+        } else if (action.operation==='update') {
+          const current=snapshot.strategy?.nodes.find(item => item.id===action.nodeId && !item.archived_at)
+          if (!current) throw new Error('Obiettivo non disponibile')
+          const fields=action.fields ?? {}
+          if (!Object.keys(fields).length || Object.keys(fields).some(key=>!['title','description','parent_id','year','quarter','horizon','expected_result','metric','unit','baseline','target','direction','mode','auto_metric','due_date','weight','weighted'].includes(key)))
+            throw new Error('Campi strategici non validi')
+          const issue=validateNode({...current,...fields},snapshot.strategy?.nodes.filter(item => item.id!==current.id) ?? [])
+          if (issue) throw new Error(issue)
+          await updateStrategicNode(current.id,fields)
+        } else if (action.operation==='value') {
+          const value=action.value===null ? null : Number(action.value)
+          if (value!==null && !Number.isFinite(value)) throw new Error('Valore non valido')
+          await updateStrategicValue(String(action.nodeId),value,action.qualitative ?? null,'assistant')
+        } else {
+          const kr=snapshot.strategy?.nodes.find(item => item.id===action.nodeId && item.kind==='kr' && !item.archived_at)
+          const activity=snapshot.activities.find(item => item.id===action.activityId && !item.archived_at && item.type!=='subtask')
+          if (!kr || !activity || !['add','remove'].includes(String(action.linkAction))) throw new Error('Collegamento non valido')
+          if (action.linkAction==='add') await addStrategicLink(kr.id,activity.id)
+          else {
+            const link=snapshot.strategy?.strategicLinks.find(item => item.kr_id===kr.id && item.activity_id===activity.id && !item.removed_at)
+            if (!link) throw new Error('Collegamento non disponibile')
+            await removeStrategicLink(link.id)
+          }
+        }
+        setError('Proposta strategica salvata localmente; attendi la conferma remota.')
       }
       await refresh()
       setProposal(null); setDraft(null)
@@ -244,7 +279,9 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
             onChange={event => key==='estimate_points' || key==='estimate_minutes' ? setUpdateEstimate(event.target.value) : updateField(key as keyof ActivityInput,key==='due_date' ? event.target.value || null : event.target.value)}/>}</label>)}
       </>}
       {draft.action.kind==='status' && <><p>{snapshot.activities.find(item => item.id===('activityId' in draft.action ? draft.action.activityId : ''))?.title}: {snapshot.activities.find(item => item.id===('activityId' in draft.action ? draft.action.activityId : ''))?.status} → {draft.action.status}. {draft.action.status==='in_progress' && 'Potrebbe fermare l’attività corrente e avviare un timer dopo conferma.'}</p><label>Stato proposto<select value={draft.action.status} onChange={event => updateStatus(event.target.value as ActivityInput['status'])}><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="blocked">Blocked</option><option value="done">Done</option></select></label></>}
-      <div className="actions"><button className="secondary" onClick={reject}>Rifiuta</button><button disabled={busy || stale || offline} onClick={() => void apply()}>{busy ? 'Applicazione…' : 'Conferma proposta'}</button></div>
+      {draft.action.kind==='strategy' && <StrategyProposalCard key={draft.id} action={draft.action} snapshot={snapshot} busy={busy} stale={stale} offline={offline}
+        complete={syncStatus.phase==='online' && syncStatus.pending===0} onConfirm={edited=>void apply(edited)} onReject={reject}/>}
+      {draft.action.kind!=='strategy' && <div className="actions"><button className="secondary" onClick={reject}>Rifiuta</button><button disabled={busy || stale || offline} onClick={() => void apply()}>{busy ? 'Applicazione…' : 'Conferma proposta'}</button></div>}
     </section>}
     {error && <p role="alert" className="error">{error}</p>}
     <form onSubmit={send} className="assistant-compose"><label>Scrivi all’assistente<textarea value={input} maxLength={1500} onChange={event => setInput(event.target.value)} disabled={offline || budgetBlocked}/></label>

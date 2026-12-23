@@ -1,16 +1,19 @@
 import { validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
 import { entriesForSprint, sprintMetrics, sprintState, type Sprint, type SprintActivity, type SprintInput, type TimeSession } from '../sprint'
+import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot } from '../strategy'
 
 export type Snapshot = {
-  activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]
+  activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot
 }
-export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [] })
+export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy() })
 
 export type OperationKind =
   | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder'
   | 'sprint_create' | 'sprint_update' | 'sprint_add' | 'sprint_remove'
   | 'sprint_create_draft' | 'sprint_choose_active' | 'sprint_add_draft' | 'sprint_activate_draft'
   | 'transition' | 'sprint_close' | 'session_reconcile' | 'session_reconcile_many' | 'resolution_discard'
+  | 'strategy_create' | 'strategy_update' | 'strategy_archive' | 'strategy_restore' | 'strategy_value'
+  | 'strategy_link_add' | 'strategy_link_remove'
 
 export type SyncOperation = {
   id: string; kind: OperationKind; data: Record<string, unknown>; expected: Record<string, unknown>
@@ -82,6 +85,15 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
     expected.current_id = current?.id ?? null
     expected.current_session_id = open?.id ?? null
     expected.sprint_id = plannedSprint(snapshot, activity.id)
+  } else if (kind === 'strategy_update' || kind === 'strategy_archive' || kind === 'strategy_restore' || kind === 'strategy_value') {
+    const node = snapshot.strategy?.nodes.find(item => item.id === data.id)
+    if (!node) throw new Error('Elemento strategico non trovato')
+    expected.version = node.sync_version
+    if (kind === 'strategy_update') expected.fields = Object.fromEntries(Object.keys(data.fields as object).map(key => [key, node[key as keyof StrategicNode]]))
+  } else if (kind === 'strategy_link_remove') {
+    const link = snapshot.strategy?.strategicLinks.find(item => item.id === data.id)
+    if (!link) throw new Error('Collegamento non trovato')
+    expected.version = link.sync_version
   }
   return { id, kind, data, expected, createdAt: new Date().toISOString(), status: 'pending' }
 }
@@ -94,14 +106,72 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   const next = structuredClone(snapshot)
   const data = op.data
   const now = typeof data.at === 'string' ? data.at : op.createdAt
-  if (op.kind === 'activity_create') {
+  if (op.kind.startsWith('strategy_')) {
+    const strategy = next.strategy ?? emptyStrategy()
+    next.strategy = strategy
+    const node = strategy.nodes.find(item => item.id === data.id)
+    const before = node ? structuredClone(node) : null
+    if (op.kind === 'strategy_create') {
+      if (node) throw new Error('Elemento già presente')
+      const created = { ...(data.fields as StrategicNode), id: String(data.id), owner_id: String(data.owner_id),
+        archived_at: null, created_at: now, updated_at: now, sync_version: 1 }
+      const error = validateNode(created, strategy.nodes)
+      if (error) throw new Error(error)
+      strategy.nodes.push(created)
+    } else if (op.kind === 'strategy_update') {
+      if (!node || node.archived_at) throw new Error('Elemento non disponibile')
+      const fields = data.fields as Partial<StrategicNode>
+      if (Object.keys(fields).some(key => !['title','description','parent_id','year','quarter','horizon','expected_result','metric','unit','baseline','target','direction','mode','auto_metric','due_date','weight','weighted'].includes(key))) throw new Error('Campo strategico non valido')
+      const updated = { ...node, ...fields, updated_at: now, sync_version: node.sync_version + 1 }
+      if ((updated.year !== node.year || updated.quarter !== node.quarter) && strategy.nodes.some(item => item.parent_id === node.id)) throw new Error('Modifica prima il periodo dei discendenti')
+      const error = validateNode(updated, strategy.nodes)
+      if (error) throw new Error(error)
+      Object.assign(node, updated)
+    } else if (op.kind === 'strategy_archive' || op.kind === 'strategy_restore') {
+      if (!node) throw new Error('Elemento non disponibile')
+      if (op.kind === 'strategy_archive' && strategy.nodes.some(item => item.parent_id === node.id && !item.archived_at)) throw new Error('Archivia prima i discendenti')
+      const updated = { ...node, archived_at: op.kind === 'strategy_archive' ? now : null, updated_at: now, sync_version: node.sync_version + 1 }
+      if (op.kind === 'strategy_restore') { const error = validateNode(updated, strategy.nodes); if (error) throw new Error(error) }
+      Object.assign(node, updated)
+    } else if (op.kind === 'strategy_value') {
+      if (!node || node.archived_at || !['annual','kr'].includes(node.kind) || node.kind === 'kr' &&
+        (node.mode === 'automatic' || node.mode === 'conversational' && data.origin !== 'assistant')) throw new Error('Valore non disponibile')
+      const value = data.value === null ? null : Number(data.value)
+      if (value !== null && !Number.isFinite(value)) throw new Error('Valore non valido')
+      if (node.kind === 'annual' && !node.metric && value !== null) throw new Error('Definisci prima un indicatore quantitativo')
+      if (node.kind === 'kr' && node.direction === 'binary' && value !== null && value !== 0 && value !== 1) throw new Error('Valore binario non valido')
+      if (node.current_value !== value || node.qualitative !== (data.qualitative ?? null)) {
+        Object.assign(node, { current_value: value, qualitative: data.qualitative ?? null, sync_version: node.sync_version + 1, updated_at: now })
+        strategy.strategicUpdates.push({ id: op.id, owner_id: node.owner_id, node_id: node.id, value, qualitative: data.qualitative as string | null,
+          origin: data.origin as 'manual' | 'assistant', at: now, operation_id: op.id })
+      }
+    } else if (op.kind === 'strategy_link_add') {
+      const kr = strategy.nodes.find(item => item.id === data.kr_id)
+      const activity = next.activities.find(item => item.id === data.activity_id)
+      if (!kr || kr.kind !== 'kr' || kr.archived_at || !activity || activity.archived_at || activity.type === 'subtask') throw new Error('Collegamento non valido')
+      if (strategy.strategicLinks.some(item => item.kr_id === kr.id && item.activity_id === activity.id && !item.removed_at)) throw new Error('Collegamento già presente')
+      strategy.strategicLinks.push({ id: String(data.id), owner_id: kr.owner_id, kr_id: kr.id, activity_id: activity.id,
+        linked_at: typeof data.linked_at === 'string' ? data.linked_at : now, removed_at: null, sync_version: 1 })
+    } else if (op.kind === 'strategy_link_remove') {
+      const link = strategy.strategicLinks.find(item => item.id === data.id)
+      if (!link || link.removed_at) throw new Error('Collegamento non disponibile')
+      if (strategy.nodes.find(item => item.id === link.kr_id)?.archived_at || next.activities.find(item => item.id === link.activity_id)?.archived_at) throw new Error('Collegamento storico in sola lettura')
+      Object.assign(link, { removed_at: typeof data.removed_at === 'string' ? data.removed_at : now, sync_version: link.sync_version + 1 })
+    }
+    if (['strategy_create','strategy_update','strategy_archive','strategy_restore'].includes(op.kind)) {
+      const after = strategy.nodes.find(item => item.id === data.id)
+      if (after) strategy.strategicChanges = [...strategy.strategicChanges ?? [], {
+        id: op.id, owner_id: after.owner_id, node_id: after.id, operation_id: op.id, before_data: before,
+        after_data: structuredClone(after), at: now }]
+    }
+  } else if (op.kind === 'activity_create') {
     const id = String(data.id)
     if (next.activities.some(item => item.id === id)) throw new Error('Attività già presente')
     const fields = data.fields as ActivityInput
     const message = validateActivity(fields, next.activities.filter(item => item.type === 'story' && !item.archived_at))
     if (message) throw new Error(message)
     const rank = Math.max(0, ...next.activities.filter(item => item.priority === fields.priority).map(item => item.rank)) + 1024
-    next.activities.push({ ...fields, id, owner_id: String(data.owner_id), title: fields.title.trim(), status: 'todo', rank,
+    next.activities.push({ ...fields, id, owner_id: String(data.owner_id), title: fields.title.trim(), status: 'todo', status_changed_at: null, rank,
       archived_at: null, legacy_wip: false, created_at: now, updated_at: now, sync_version: 1 })
   } else if (op.kind === 'activity_update') {
     const activity = requireActivity(next, String(data.id))
@@ -119,6 +189,10 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if ((updated.type !== activity.type || updated.parent_id !== activity.parent_id) &&
       (next.links.some(link => link.activity_id === activity.id) || next.sessions.some(session => session.activity_id === activity.id))) {
       throw new Error('Tipo e parentela non possono cambiare dopo pianificazione o tracciamento')
+    }
+    if ((updated.type !== activity.type || updated.parent_id !== activity.parent_id) &&
+      next.strategy?.strategicLinks.some(link => [activity.id,activity.parent_id,updated.parent_id].includes(link.activity_id))) {
+      throw new Error('Tipo e parentela bloccati dai collegamenti strategici')
     }
     if (updated.type === 'subtask') {
       const parent = next.activities.find(item => item.id === updated.parent_id)
@@ -199,9 +273,9 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (open && Date.parse(now) < Date.parse(open.started_at)) throw new Error('Orologio non coerente con la sessione')
     if (current && (status === 'in_progress' || current.id === activity.id)) {
       if (open) open.ended_at = now
-      if (current.id !== activity.id) Object.assign(current, nextVersion(current), { status: 'todo', updated_at: now })
+      if (current.id !== activity.id) Object.assign(current, nextVersion(current), { status: 'todo', status_changed_at: now, updated_at: now })
     }
-    Object.assign(activity, nextVersion(activity), { status, updated_at: now })
+    Object.assign(activity, nextVersion(activity), { status, status_changed_at: now, updated_at: now })
     if (status === 'in_progress') {
       const sessionId = String(data.new_session_id)
       if (next.sessions.some(item => item.id === sessionId)) throw new Error('Sessione già presente')
@@ -219,7 +293,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       if (Date.parse(now) < Date.parse(session.started_at)) throw new Error('Orologio non coerente con la sessione')
       session.ended_at = now
       const activity = requireActivity(next, session.activity_id)
-      Object.assign(activity, nextVersion(activity), { status: 'todo', updated_at: now })
+      Object.assign(activity, nextVersion(activity), { status: 'todo', status_changed_at: now, updated_at: now })
     }
     const entries = entriesForSprint(sprint, next.links, next.activities)
     const metrics = sprintMetrics(sprint, entries, next.sessions, Date.parse(now))

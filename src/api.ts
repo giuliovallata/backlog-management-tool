@@ -3,6 +3,7 @@ import type { Activity, ActivityInput, Priority } from './domain'
 import type { Sprint, SprintActivity, SprintInput, TimeSession } from './sprint'
 import { changedActivityFields } from './offline/model'
 import { OfflineClient } from './offline/client'
+import type { StrategicNode, StrategySnapshot } from './strategy'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -14,6 +15,7 @@ export async function listActivities(): Promise<Activity[]> { return offlineClie
 export async function listSprints(): Promise<Sprint[]> { return offlineClient?.snapshot().sprints ?? [] }
 export async function listSprintActivities(): Promise<SprintActivity[]> { return offlineClient?.snapshot().links ?? [] }
 export async function listSessions(): Promise<TimeSession[]> { return offlineClient?.snapshot().sessions ?? [] }
+export async function listStrategy(): Promise<StrategySnapshot> { return offlineClient?.snapshot().strategy ?? { nodes: [], strategicLinks: [], strategicUpdates: [] } }
 
 function requireClient(): OfflineClient {
   if (!offlineClient) throw new Error('Supabase non configurato')
@@ -85,4 +87,32 @@ export async function closeSprint(sprintId: string, confirmStop = false): Promis
   if (activeCount && !confirmStop) return { requires_confirmation: true, active_count: activeCount }
   await client.enqueue('sprint_close', { id: sprintId, at: new Date().toISOString() })
   return { closed: true }
+}
+export async function createStrategicNode(fields: Omit<StrategicNode, 'id' | 'owner_id' | 'archived_at' | 'created_at' | 'updated_at' | 'sync_version'>, ownerId: string): Promise<string> {
+  const id = crypto.randomUUID()
+  await requireClient().enqueue('strategy_create', { id, owner_id: ownerId, fields: { ...fields, current_value: null } })
+  return id
+}
+export async function updateStrategicNode(id: string, fields: Partial<StrategicNode>): Promise<void> {
+  await requireClient().enqueue('strategy_update', { id, fields })
+}
+export async function archiveStrategicNode(id: string): Promise<void> {
+  await requireClient().enqueue('strategy_archive', { id })
+}
+export async function restoreStrategicNode(id: string): Promise<void> {
+  await requireClient().enqueue('strategy_restore', { id })
+}
+export async function updateStrategicValue(id: string, value: number | null, qualitative: string | null, origin: 'manual' | 'assistant' = 'manual'): Promise<void> {
+  await requireClient().enqueue('strategy_value', { id, value, qualitative, origin })
+}
+export async function addStrategicLink(krId: string, activityId: string): Promise<void> {
+  await requireClient().enqueue('strategy_link_add', { id: crypto.randomUUID(), kr_id: krId, activity_id: activityId,
+    linked_at: new Date().toISOString() })
+}
+export async function removeStrategicLink(id: string): Promise<void> {
+  const client = requireClient()
+  const link = client.snapshot().strategy?.strategicLinks.find(item => item.id === id)
+  if (!link) throw new Error('Collegamento non trovato')
+  await client.enqueue('strategy_link_remove', { id, kr_id: link.kr_id, activity_id: link.activity_id,
+    removed_at: new Date().toISOString() })
 }

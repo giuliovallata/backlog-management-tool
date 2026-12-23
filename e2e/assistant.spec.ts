@@ -22,6 +22,7 @@ async function setup(page: Page, withActive=false) {
     if (path==='/rest/v1/sprints') return reply(state.sprints)
     if (path==='/rest/v1/sprint_activities') return reply(state.links)
     if (path==='/rest/v1/time_sessions') return reply(state.sessions)
+    if (['/rest/v1/strategic_nodes','/rest/v1/strategic_links','/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(path)) return reply([])
     if (path==='/rest/v1/rpc/apply_offline_operation') {
       const op=route.request().postDataJSON(); state.operations.push(op)
       if (op.p_kind==='activity_create') state.activities.push({ ...story,...op.p_data.fields,id:op.p_data.id,rank:1024+state.activities.length*1024 })
