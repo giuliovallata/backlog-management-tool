@@ -6,7 +6,8 @@ import type { SyncStatus } from '../offline/client'
 import { askAssistant, fetchUsage, transcribe } from './client'
 import { encodePcmWav } from './audio'
 import type { AssistantTurn, ChatLine, Proposal, ProposedAction, UsageStatus } from './contracts'
-import { validateNode, type StrategicNode } from '../strategy'
+import { validateNode } from '../strategy'
+import StrategyProposalCard from './StrategyProposalCard'
 
 type Props = { open: boolean; onClose: () => void; ownerId: string; snapshot: Snapshot;
   syncStatus: SyncStatus; refresh: () => Promise<void>; onWorkingChange: (working: boolean) => void }
@@ -14,13 +15,6 @@ type Progress = { proposalId: string; rootId: string; childIds: string[]; done: 
 const money = (micro: number) => new Intl.NumberFormat('it-IT', { style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:4 }).format(micro/1_000_000)
 function proposalTitle(action: ProposedAction): string { return action.kind==='create' ? 'Crea attività' : action.kind==='update' ? 'Modifica attività' : action.kind==='status' ? 'Cambia stato' : 'Gestione strategica' }
 function fieldLabel(key: string): string { return ({ title:'Titolo',description:'Descrizione',priority:'Priorità',estimate_points:'Stima SP',estimate_minutes:'Stima minuti',due_date:'Scadenza' } as Record<string,string>)[key] ?? key }
-function editableStrategy(node: StrategicNode): Record<string,unknown> {
-  const { id: _id, owner_id: _owner, archived_at: _archive, created_at: _created, updated_at: _updated,
-    sync_version: _version, current_value: _value, ...fields }=node
-  void [_id,_owner,_archive,_created,_updated,_version,_value]
-  return fields
-}
-
 export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatus,refresh,onWorkingChange }: Props) {
   const [lines,setLines] = useState<ChatLine[]>([])
   const [input,setInput] = useState('')
@@ -30,7 +24,6 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
   const [rootEstimate,setRootEstimate] = useState('')
   const [childEstimates,setChildEstimates] = useState<string[]>([])
   const [updateEstimate,setUpdateEstimate] = useState('')
-  const [strategyJson,setStrategyJson] = useState('')
   const [usage,setUsage] = useState<UsageStatus|null>(null)
   const [error,setError] = useState('')
   const [busy,setBusy] = useState(false)
@@ -134,11 +127,6 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         } else if (turn.proposal.action.kind==='update') {
           const fields=turn.proposal.action.fields
           setUpdateEstimate(fields.estimate_points!==undefined ? formatStoryPoints(fields.estimate_points) : formatHours(fields.estimate_minutes ?? null))
-        } else if (turn.proposal.action.kind==='strategy') {
-          const action=turn.proposal.action
-          setStrategyJson(JSON.stringify(action.operation==='create' && action.node ? editableStrategy(action.node) : action.operation==='update' ? action.fields :
-            action.operation==='value' ? {value:action.value,qualitative:action.qualitative} :
-            {nodeId:action.nodeId,activityId:action.activityId,linkAction:action.linkAction},null,2))
         }
         setOutcomes({}); progress.current=null
       }
@@ -166,11 +154,11 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     setDraft(previous => previous?.action.kind==='status' ? { ...previous,action:{ ...previous.action,status } } : previous)
   }
   function reject() { setProposal(null); setDraft(null); setOutcomes({}); progress.current=null }
-  async function apply() {
+  async function apply(actionOverride?: ProposedAction) {
     if (!draft || !proposal || applying.current || stale || offline) return
     applying.current=true; setBusy(true); setError('')
     try {
-      const action=draft.action
+      const action=actionOverride ?? draft.action
       if (action.kind==='create') {
         const state = progress.current?.proposalId===proposal.id ? progress.current : {
           proposalId:proposal.id,rootId:crypto.randomUUID(),childIds:action.children.map(() => crypto.randomUUID()),done:new Set<string>() }
@@ -221,11 +209,9 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         if (!result.changed) setError('Lo stato era già aggiornato.')
         else setError('Stato salvato localmente; attendi la conferma remota.')
       } else {
-        const edited=JSON.parse(strategyJson) as Record<string,unknown>
-        if (!edited || Array.isArray(edited) || typeof edited!=='object') throw new Error('Dati strategici non validi')
         if (action.operation==='create') {
-          if (Object.keys(edited).some(key => ['id','owner_id','archived_at','created_at','updated_at','sync_version','current_value'].includes(key))) throw new Error('Campo riservato nella proposta strategica')
-          const node={...action.node,...edited} as StrategicNode
+          const node=action.node
+          if (!node || node.owner_id!==ownerId || node.current_value!==null) throw new Error('Proposta strategica non valida')
           const issue=validateNode(node,snapshot.strategy?.nodes ?? [])
           if (issue) throw new Error(issue)
           const { id: _id, owner_id: _owner, archived_at: _archive, created_at: _created, updated_at: _updated, sync_version: _version, ...fields }=node
@@ -234,18 +220,21 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         } else if (action.operation==='update') {
           const current=snapshot.strategy?.nodes.find(item => item.id===action.nodeId && !item.archived_at)
           if (!current) throw new Error('Obiettivo non disponibile')
-          const issue=validateNode({...current,...edited},snapshot.strategy?.nodes.filter(item => item.id!==current.id) ?? [])
+          const fields=action.fields ?? {}
+          if (!Object.keys(fields).length || Object.keys(fields).some(key=>!['title','description','parent_id','year','quarter','horizon','expected_result','metric','unit','baseline','target','direction','mode','auto_metric','due_date','weight','weighted'].includes(key)))
+            throw new Error('Campi strategici non validi')
+          const issue=validateNode({...current,...fields},snapshot.strategy?.nodes.filter(item => item.id!==current.id) ?? [])
           if (issue) throw new Error(issue)
-          await updateStrategicNode(current.id,edited)
+          await updateStrategicNode(current.id,fields)
         } else if (action.operation==='value') {
-          const value=edited.value===null ? null : Number(edited.value)
+          const value=action.value===null ? null : Number(action.value)
           if (value!==null && !Number.isFinite(value)) throw new Error('Valore non valido')
-          await updateStrategicValue(String(action.nodeId),value,typeof edited.qualitative==='string' ? edited.qualitative : null,'assistant')
+          await updateStrategicValue(String(action.nodeId),value,action.qualitative ?? null,'assistant')
         } else {
-          const kr=snapshot.strategy?.nodes.find(item => item.id===edited.nodeId && item.kind==='kr' && !item.archived_at)
-          const activity=snapshot.activities.find(item => item.id===edited.activityId && !item.archived_at && item.type!=='subtask')
-          if (!kr || !activity || !['add','remove'].includes(String(edited.linkAction))) throw new Error('Collegamento non valido')
-          if (edited.linkAction==='add') await addStrategicLink(kr.id,activity.id)
+          const kr=snapshot.strategy?.nodes.find(item => item.id===action.nodeId && item.kind==='kr' && !item.archived_at)
+          const activity=snapshot.activities.find(item => item.id===action.activityId && !item.archived_at && item.type!=='subtask')
+          if (!kr || !activity || !['add','remove'].includes(String(action.linkAction))) throw new Error('Collegamento non valido')
+          if (action.linkAction==='add') await addStrategicLink(kr.id,activity.id)
           else {
             const link=snapshot.strategy?.strategicLinks.find(item => item.kr_id===kr.id && item.activity_id===activity.id && !item.removed_at)
             if (!link) throw new Error('Collegamento non disponibile')
@@ -290,9 +279,9 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
             onChange={event => key==='estimate_points' || key==='estimate_minutes' ? setUpdateEstimate(event.target.value) : updateField(key as keyof ActivityInput,key==='due_date' ? event.target.value || null : event.target.value)}/>}</label>)}
       </>}
       {draft.action.kind==='status' && <><p>{snapshot.activities.find(item => item.id===('activityId' in draft.action ? draft.action.activityId : ''))?.title}: {snapshot.activities.find(item => item.id===('activityId' in draft.action ? draft.action.activityId : ''))?.status} → {draft.action.status}. {draft.action.status==='in_progress' && 'Potrebbe fermare l’attività corrente e avviare un timer dopo conferma.'}</p><label>Stato proposto<select value={draft.action.status} onChange={event => updateStatus(event.target.value as ActivityInput['status'])}><option value="todo">To Do</option><option value="in_progress">In Progress</option><option value="blocked">Blocked</option><option value="done">Done</option></select></label></>}
-      {draft.action.kind==='strategy' && <><p>Operazione: {draft.action.operation}. Verifica gerarchia, periodo, metrica e impatto prima della conferma. Nessuna priorità o stima sarà modificata.</p>
-        <label>Dati della proposta<textarea rows={10} value={strategyJson} onChange={event => setStrategyJson(event.target.value)}/></label></>}
-      <div className="actions"><button className="secondary" onClick={reject}>Rifiuta</button><button disabled={busy || stale || offline} onClick={() => void apply()}>{busy ? 'Applicazione…' : 'Conferma proposta'}</button></div>
+      {draft.action.kind==='strategy' && <StrategyProposalCard key={draft.id} action={draft.action} snapshot={snapshot} busy={busy} stale={stale} offline={offline}
+        complete={syncStatus.phase==='online' && syncStatus.pending===0} onConfirm={edited=>void apply(edited)} onReject={reject}/>}
+      {draft.action.kind!=='strategy' && <div className="actions"><button className="secondary" onClick={reject}>Rifiuta</button><button disabled={busy || stale || offline} onClick={() => void apply()}>{busy ? 'Applicazione…' : 'Conferma proposta'}</button></div>}
     </section>}
     {error && <p role="alert" className="error">{error}</p>}
     <form onSubmit={send} className="assistant-compose"><label>Scrivi all’assistente<textarea value={input} maxLength={1500} onChange={event => setInput(event.target.value)} disabled={offline || budgetBlocked}/></label>

@@ -5,7 +5,7 @@ const token=`${Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('ba
 const story={id:'30000000-0000-0000-0000-000000000151',owner_id:owner,title:'Story strategica',description:'',type:'story',parent_id:null,priority:'high',rank:1024,status:'todo',estimate_points:3,estimate_minutes:null,due_date:null,archived_at:null,legacy_wip:false,created_at:'',updated_at:'',sync_version:1}
 async function open(page: Page) {
   const state={nodes:[] as Record<string,unknown>[],links:[] as Record<string,unknown>[],updates:[] as Record<string,unknown>[],
-    changes:[] as Record<string,unknown>[],ops:[] as string[],assistantTurn:null as unknown}
+    changes:[] as Record<string,unknown>[],ops:[] as string[],assistantTurn:null as unknown,assistantCalls:0}
   await page.route('https://example.supabase.co/**',async route=>{
     const path=new URL(route.request().url()).pathname
     const reply=(body:unknown)=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body),headers:{'access-control-allow-origin':'*'}})
@@ -22,8 +22,16 @@ async function open(page: Page) {
       const op=route.request().postDataJSON();state.ops.push(op.p_kind)
       if(op.p_kind==='strategy_create')state.nodes.push({...op.p_data.fields,id:op.p_data.id,owner_id:owner,archived_at:null,
         created_at:new Date().toISOString(),updated_at:new Date().toISOString(),sync_version:1})
+      if(op.p_kind==='strategy_update'){
+        const node=state.nodes.find(item=>item.id===op.p_data.id)
+        if(node){Object.assign(node,op.p_data.fields);node.sync_version=Number(node.sync_version)+1}
+      }
       if(op.p_kind==='strategy_link_add')state.links.push({id:op.p_data.id,owner_id:owner,kr_id:op.p_data.kr_id,activity_id:op.p_data.activity_id,
         linked_at:new Date().toISOString(),removed_at:null,sync_version:1})
+      if(op.p_kind==='strategy_link_remove'){
+        const link=state.links.find(item=>item.id===op.p_data.id)
+        if(link){link.removed_at=new Date().toISOString();link.sync_version=Number(link.sync_version)+1}
+      }
       if(op.p_kind==='strategy_archive'||op.p_kind==='strategy_restore'){
         const node=state.nodes.find(item=>item.id===op.p_data.id)
         if(node){node.archived_at=op.p_kind==='strategy_archive'?new Date().toISOString():null;node.sync_version=Number(node.sync_version)+1}
@@ -42,7 +50,7 @@ async function open(page: Page) {
     const reply=(body:unknown)=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body)})
     if(path==='/api/usage')return reply({environment:'preview',limitMicrousd:1000000,usedMicrousd:0,reservedMicrousd:0,
       remainingMicrousd:1000000,enabled:true,blockedByOverrun:false,blockedByUnverified:false,monthUtc:'2026-12'})
-    if(path==='/api/assistant')return reply({turn:state.assistantTurn ?? {kind:'message',text:'Nessuna proposta'}})
+    if(path==='/api/assistant'){state.assistantCalls++;return reply({turn:state.assistantTurn ?? {kind:'message',text:'Nessuna proposta'}})}
     return route.continue()
   })
   await page.goto('/')
@@ -172,6 +180,75 @@ test('KR ereditato proposto richiede conferma e la risposta strategica resta leg
   await expect(page.locator('.assistant-messages')).toContainText('KR: Pubblicare contenuti')
   const width=await page.locator('.assistant-panel').evaluate(element=>element.getBoundingClientRect().width)
   expect(width).toBeLessThanOrEqual(390)
+})
+test('scheda AI strategica su Android: modifica, valore e link con conferma singola',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  const state=await open(page)
+  await page.getByRole('button',{name:'+ Definisci visione'}).click()
+  await create(page,'Visione','Direzione mobile')
+  await page.getByRole('button',{name:'Espandi Direzione mobile'}).click()
+  await page.getByRole('button',{name:'+ Obiettivo annuale'}).click()
+  await create(page,'Obiettivo annuale','Crescita mobile')
+  await page.getByRole('button',{name:'Espandi Crescita mobile'}).click()
+  await page.getByRole('button',{name:'+ Objective'}).click()
+  await create(page,'Objective','Visibilità mobile')
+  await page.getByRole('button',{name:'Espandi Visibilità mobile'}).click()
+  await page.getByRole('button',{name:'+ Key Result'}).click()
+  const editor=page.getByRole('dialog',{name:'Crea Key Result'})
+  await editor.getByLabel('Titolo *').fill('Dieci contenuti')
+  await editor.getByLabel('Metrica *').fill('Contenuti')
+  await editor.getByLabel('Unità *').fill('contenuti')
+  await editor.getByRole('button',{name:'Salva'}).click()
+  await expect.poll(()=>state.nodes.length).toBe(4)
+  const kr=state.nodes.find(node=>node.kind==='kr')!
+  await page.locator('.topbar').getByRole('button',{name:'Assistente AI'}).click()
+  async function ask(turn:unknown,message:string){
+    state.assistantTurn=turn
+    await page.getByLabel('Scrivi all’assistente').fill(message)
+    await page.getByRole('button',{name:'Invia'}).click()
+    await expect(page.getByRole('heading',{name:'Gestione strategica'})).toBeVisible()
+  }
+  const proposal=(id:string,action:Record<string,unknown>)=>({kind:'proposal',text:'Verifica la modifica.',proposal:{id,createdAt:new Date().toISOString(),base:[{id:kr.id,version:kr.sync_version}],action:{kind:'strategy',...action}}})
+  await ask(proposal('update',{operation:'update',nodeId:kr.id,fields:{target:12}}),'Porta il target a 12')
+  const card=page.locator('.strategy-proposal-card')
+  await expect(card).toContainText('Modifica Key Result: Dieci contenuti')
+  await expect(card).toContainText(`${kr.target} contenuti → 12 contenuti`)
+  await expect(card).not.toContainText('parent_id')
+  await expect(card.getByLabel('Dati della proposta')).toHaveCount(0)
+  expect(await card.evaluate(element=>element.getBoundingClientRect().width)).toBeLessThanOrEqual(390)
+  const before=state.ops.length
+  const calls=state.assistantCalls
+  await card.getByLabel('Target').fill('numero errato')
+  await card.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect(card.getByRole('alert')).toContainText('numero valido')
+  expect(state.ops).toHaveLength(before)
+  await card.getByLabel('Target').fill('14')
+  await card.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(()=>state.ops.length).toBe(before+1)
+  expect(kr.target).toBe(14)
+  expect(state.assistantCalls).toBe(calls)
+  await ask(proposal('value',{operation:'value',nodeId:kr.id,value:4,qualitative:null}),'Il valore è 4')
+  await expect(card).toContainText('Valore corrente:')
+  await expect(card).toContainText('Target: 14 contenuti')
+  await card.getByLabel('Nuovo valore').fill('4,5')
+  await card.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(()=>state.ops.at(-1)).toBe('strategy_value')
+  expect(kr.current_value).toBe(4.5)
+  await ask(proposal('link',{operation:'link',nodeId:kr.id,activityId:story.id,linkAction:'add'}),'Collega la Story al KR')
+  await expect(card).toContainText('Dieci contenuti')
+  await expect(card).toContainText('Story strategica')
+  expect(state.links).toHaveLength(0)
+  await card.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(()=>state.links.length).toBe(1)
+  await ask(proposal('unlink',{operation:'link',nodeId:kr.id,activityId:story.id,linkAction:'remove'}),'Rimuovi il collegamento')
+  await expect(card).toContainText('Rimuovere il collegamento')
+  await card.getByRole('button',{name:'Rifiuta'}).click()
+  expect(state.links[0].removed_at).toBeNull()
+  expect(state.ops.at(-1)).toBe('strategy_link_add')
+  await ask(proposal('unlink-confirmed',{operation:'link',nodeId:kr.id,activityId:story.id,linkAction:'remove'}),'Rimuovi il collegamento confermato')
+  await card.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(()=>state.ops.at(-1)).toBe('strategy_link_remove')
+  expect(state.links[0].removed_at).not.toBeNull()
 })
 test('archiviazione conserva la visione nello storico e richiede riattivazione',async({page})=>{
   const state=await open(page)
