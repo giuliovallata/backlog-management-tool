@@ -130,6 +130,49 @@ test('proposta AI strategica simulata richiede conferma esplicita',async({page})
   await expect.poll(()=>state.ops).toContain('strategy_create')
   await expect(page.getByRole('heading',{name:'Visione confermata'})).toBeVisible()
 })
+test('KR ereditato proposto richiede conferma e la risposta strategica resta leggibile su Android',async({page})=>{
+  await page.setViewportSize({width:390,height:844})
+  const state=await open(page)
+  await page.getByRole('button',{name:'+ Definisci visione'}).click()
+  await create(page,'Visione','Direzione')
+  await page.getByRole('button',{name:'Espandi Direzione'}).click()
+  await page.getByRole('button',{name:'+ Obiettivo annuale'}).click()
+  await create(page,'Obiettivo annuale','Crescita')
+  await page.getByRole('button',{name:'Espandi Crescita'}).click()
+  await page.getByRole('button',{name:'+ Objective'}).click()
+  await create(page,'Objective','Visibilità')
+  await expect.poll(()=>state.nodes.length).toBe(3)
+  const objective=state.nodes.find(node=>node.kind==='objective')
+  expect(objective).toBeTruthy()
+  const before=state.ops.length
+  const proposal={kind:'proposal',text:'Propongo il KR con periodo ereditato.',proposal:{id:'proposal-kr',base:[{id:objective!.id,version:objective!.sync_version}],createdAt:new Date().toISOString(),
+    action:{kind:'strategy',operation:'create',node:{id:'60000000-0000-0000-0000-000000000152',owner_id:owner,kind:'kr',parent_id:objective!.id,
+      title:'Pubblicare contenuti',description:'',year:objective!.year,quarter:objective!.quarter,horizon:null,expected_result:null,
+      metric:'Contenuti pubblicati',unit:'contenuti',baseline:0,target:10,current_value:null,qualitative:null,direction:'increase',
+      mode:'conversational',auto_metric:null,due_date:null,weight:1,weighted:false,archived_at:null,created_at:new Date().toISOString(),
+      updated_at:new Date().toISOString(),sync_version:1}}}}
+  await page.locator('.topbar').getByRole('button',{name:'Assistente AI'}).click()
+  state.assistantTurn={kind:'question',text:'La metrica del Key Result deve crescere, diminuire o essere binaria?'}
+  await page.getByLabel('Scrivi all’assistente').fill('Crea KR Pubblicare contenuti con baseline 0, target 10 e modalità conversazionale')
+  await page.getByRole('button',{name:'Invia'}).click()
+  await expect(page.locator('.assistant-messages')).toContainText('La metrica del Key Result deve crescere')
+  expect(state.ops).toHaveLength(before)
+  state.assistantTurn=proposal
+  await page.getByLabel('Scrivi all’assistente').fill('Crescente')
+  await page.getByRole('button',{name:'Invia'}).click()
+  await expect(page.getByRole('heading',{name:'Gestione strategica'})).toBeVisible()
+  expect(state.ops).toHaveLength(before)
+  await page.getByRole('button',{name:'Conferma proposta'}).click()
+  await expect.poll(()=>state.ops.length).toBe(before+1)
+  expect(state.ops.at(-1)).toBe('strategy_create')
+  state.assistantTurn={kind:'answer',text:'Objective 2028 · Q2: Visibilità — progresso non disponibile · copertura parziale: 0/1 KR misurati.\n  KR: Pubblicare contenuti — non misurato contenuti / 10 contenuti · progresso non disponibile.'}
+  await page.getByLabel('Scrivi all’assistente').fill('Quali Objective trimestrali ho?')
+  await page.getByRole('button',{name:'Invia'}).click()
+  await expect(page.locator('.assistant-messages')).toContainText('Objective 2028 · Q2: Visibilità')
+  await expect(page.locator('.assistant-messages')).toContainText('KR: Pubblicare contenuti')
+  const width=await page.locator('.assistant-panel').evaluate(element=>element.getBoundingClientRect().width)
+  expect(width).toBeLessThanOrEqual(390)
+})
 test('archiviazione conserva la visione nello storico e richiede riattivazione',async({page})=>{
   const state=await open(page)
   await page.getByRole('button',{name:'+ Definisci visione'}).click()

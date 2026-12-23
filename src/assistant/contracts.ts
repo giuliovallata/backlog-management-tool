@@ -110,7 +110,34 @@ function strategicTarget(snapshot: Snapshot, value: unknown): StrategicNode {
 function declared(value: unknown, userText: string): boolean {
   if (value === null || value === undefined || value === '') return true
   const raw = String(value)
+  if (typeof value === 'number') return [...userText.matchAll(/(?:^|[^\p{L}\p{N}])(-?\d+(?:[.,]\d+)?)(?=$|[^\p{L}\p{N}])/gu)]
+    .some(match => Number(match[1].replace(',','.')) === value)
   return userText.includes(raw) || userText.includes(raw.replace('.', ','))
+}
+function declaredMetricValue(key: 'baseline'|'target', value: unknown, userText: string): boolean {
+  if (value === null || value === undefined) return true
+  const expected=Number(value)
+  if (!Number.isFinite(expected) || !declared(expected,userText)) return false
+  const label=key==='baseline' ? /\b(?:baseline|valore iniziale|partenza)\s*(?::|=|di)?\s*(-?\d+(?:[.,]\d+)?)/gi :
+    /\b(?:target|traguardo|obiettivo|arrivare\s+a|raggiungere)\s*(?::|=|di|a)?\s*(-?\d+(?:[.,]\d+)?)/gi
+  if ([...userText.matchAll(label)].some(match=>Number(match[1].replace(',','.'))===expected)) return true
+  return [...userText.matchAll(/\bda\s+(-?\d+(?:[.,]\d+)?)\s+a\s+(-?\d+(?:[.,]\d+)?)/gi)]
+    .some(match=>Number(match[key==='baseline' ? 1 : 2].replace(',','.'))===expected)
+}
+function krChoiceQuestion(raw: Record<string,unknown>, userText: string): string | null {
+  const directions: Record<string,RegExp> = {
+    increase:/\b(?:crescent[ei]|deve\s+(?:aumentare|crescere)|direzione\s+in\s+aumento)\b/i,
+    decrease:/\b(?:decrescent[ei]|deve\s+(?:diminuire|ridursi)|direzione\s+in\s+diminuzione)\b/i,
+    binary:/\b(?:binari[oa]|sì\s*\/\s*no|raggiunto\s*\/\s*non raggiunto)\b/i
+  }
+  const explicit=Object.entries(directions).filter(([,pattern]) => pattern.test(userText)).map(([direction]) => direction)
+  if (!explicit.length) return 'La metrica del Key Result deve crescere, diminuire o essere binaria?'
+  if (explicit.length>1) return 'Quale direzione scegli per questo Key Result: crescente, decrescente o binaria?'
+  if (raw.direction !== explicit[0]) return 'Quale direzione scegli per questo Key Result: crescente, decrescente o binaria?'
+  const modes: Record<string,RegExp> = { manual:/\bmanual[ei]\b/i, conversational:/\bconversazional[ei]\b/i, automatic:/\bautomatic[oa]\b/i }
+  const chosen=Object.entries(modes).filter(([,pattern]) => pattern.test(userText)).map(([mode]) => mode)
+  if (!chosen.length || chosen.length>1 || raw.mode!==chosen[0]) return 'Come vuoi aggiornare il Key Result: manualmente, in modo conversazionale o automatico?'
+  return null
 }
 function strategyAction(operation: Record<string, unknown>, snapshot: Snapshot, userText: string): { action: ProposedStrategy; base: Proposal['base'] } {
   if (operation.kind === 'strategy_create') {
@@ -120,9 +147,15 @@ function strategyAction(operation: Record<string, unknown>, snapshot: Snapshot, 
     const title = str(raw.title,200)
     if (!title) throw new AssistantOutputError('Titolo mancante')
     const parent = kind === 'vision' ? null : strategicTarget(snapshot,raw.parent_id)
-    if (['year','quarter','baseline','target','weight','due_date'].some(key => raw[key] != null && !declared(raw[key],userText))) throw new AssistantOutputError('Periodo o valore non dichiarato dall’utente')
-    if (kind === 'kr' && (!/manual|conversazional|automatic/i.test(userText) ||
-      !/crescent|decrescent|binari/i.test(userText))) throw new AssistantOutputError('Specifica direzione e modalità del KR')
+    if (kind === 'kr' || kind === 'objective') {
+      if (raw.year != null && raw.year !== parent?.year || kind === 'kr' && raw.quarter != null && raw.quarter !== parent?.quarter)
+        throw new AssistantOutputError('Periodo non coerente con l’obiettivo padre')
+    }
+    if (['year','quarter','baseline','target','weight','due_date'].some(key => raw[key] != null &&
+      !(key === 'year' && (kind === 'objective' || kind === 'kr')) && !(key === 'quarter' && kind === 'kr') &&
+      !(key === 'weight' && raw.weight === 1) &&
+      !(key === 'baseline' || key === 'target' ? declaredMetricValue(key,raw[key],userText) : declared(raw[key],userText))))
+      throw new AssistantOutputError('Periodo o valore non dichiarato dall’utente')
     if (raw.mode === 'automatic' &&
       (raw.auto_metric === 'hours' && !/or[ea]|tempo/i.test(userText) ||
        raw.auto_metric === 'done_count' && !/done|completat/i.test(userText))) throw new AssistantOutputError('Regola automatica non dichiarata')
@@ -147,7 +180,9 @@ function strategyAction(operation: Record<string, unknown>, snapshot: Snapshot, 
     const raw=record(operation.fields)
     const allowed=['title','description','parent_id','year','quarter','horizon','expected_result','metric','unit','baseline','target','direction','mode','auto_metric','due_date','weight','weighted']
     if (!raw || !Object.keys(raw).length || Object.keys(raw).some(key => !allowed.includes(key))) throw new AssistantOutputError('Modifica strategica non valida')
-    if (['year','quarter','baseline','target','weight','due_date'].some(key => key in raw && !declared(raw[key],userText))) throw new AssistantOutputError('Valore non dichiarato dall’utente')
+    if (['year','quarter','baseline','target','weight','due_date'].some(key => key in raw &&
+      !(key === 'baseline' || key === 'target' ? declaredMetricValue(key,raw[key],userText) : declared(raw[key],userText))))
+      throw new AssistantOutputError('Valore non dichiarato dall’utente')
     if ('auto_metric' in raw && !/automatic|ore|done|completat/i.test(userText)) throw new AssistantOutputError('Regola automatica non dichiarata')
     const fields=raw as Partial<StrategicNode>
     if ((fields.year !== undefined && fields.year !== node.year || fields.quarter !== undefined && fields.quarter !== node.quarter) &&
@@ -172,7 +207,7 @@ function strategyAction(operation: Record<string, unknown>, snapshot: Snapshot, 
   }
   throw new AssistantOutputError('Operazione strategica non consentita')
 }
-export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: string): AssistantTurn {
+export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: string, queryText=userText): AssistantTurn {
   const value = record(raw)
   if (!value) throw new AssistantOutputError('Risposta AI non valida')
   const text = optional(value.text, 1200)
@@ -189,7 +224,8 @@ export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: s
   if (value.kind === 'query') {
     if (!['overview','current','blocked','incomplete','capacity','history','sessions','priorities','activity','strategy','strategy_history'].includes(String(value.topic))) throw new AssistantOutputError('Consultazione non valida')
     return { kind: 'answer', text: answerQuery(String(value.topic), snapshot,
-      typeof (String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) === 'string' ? String(String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) : undefined) }
+      typeof (String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) === 'string' ? String(String(value.topic).startsWith('strategy') ? value.node_id : value.activity_id) : undefined,
+      queryText) }
   }
   if (value.kind !== 'proposal') throw new AssistantOutputError('Tipo di risposta AI non valido')
   const operation = record(value.operation)
@@ -245,6 +281,13 @@ export function parseAssistantTurn(raw: unknown, snapshot: Snapshot, userText: s
     base = [{ id: activity.id, version: activity.sync_version ?? 1 }]
     action = { kind: 'status', activityId: activity.id, status: proposed }
   } else if (String(operation.kind).startsWith('strategy_')) {
+    if (operation.kind==='strategy_create') {
+      const fields=record(operation.fields)
+      if (fields?.kind==='kr') {
+        const question=krChoiceQuestion(fields,userText)
+        if (question) return {kind:'question',text:question}
+      }
+    }
     const result=strategyAction(operation,snapshot,userText)
     action=result.action; base=result.base
   } else throw new AssistantOutputError('Operazione AI non consentita')

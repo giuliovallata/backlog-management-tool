@@ -18,7 +18,8 @@ const baseActivity={ id:'00000000-0000-0000-0000-000000000092',owner_id:userId,t
   due_date:null,created_at:'',updated_at:'',archived_at:null,legacy_wip:false,sync_version:1 }
 function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
   tokens={prompt_tokens:100,completion_tokens:50}, overrun=false,
-  audioUsage: unknown={type:'duration',seconds:2}, billingUnverified=false) {
+  audioUsage: unknown={type:'duration',seconds:2}, billingUnverified=false,
+  strategicNodes: unknown[]=[] ) {
   const calls:string[]=[]
   const handler=vi.fn(async (input: string|URL|Request) => {
     const url=String(input); calls.push(url)
@@ -31,8 +32,9 @@ function mockNetwork(directive: unknown, reservation='reserved', allowed=true,
     if (url.endsWith('/rpc/finish_ai_usage')) return new Response(null,{status:204})
     if (url.endsWith('/rpc/flag_ai_usage_unverified')) return new Response(null,{status:204})
     if (url.includes('/activities?')) return response([baseActivity,{...baseActivity,id:'other',owner_id:'other',title:'Private other'}])
+    if (url.includes('/strategic_nodes?')) return response(strategicNodes)
     if (url.includes('/sprints?') || url.includes('/sprint_activities?') || url.includes('/time_sessions?') ||
-      url.includes('/strategic_nodes?') || url.includes('/strategic_links?') || url.includes('/strategic_updates?') ||
+      url.includes('/strategic_links?') || url.includes('/strategic_updates?') ||
       url.includes('/strategic_changes?')) return response([])
     if (url.includes('/ai_usage?')) return response([{state:'completed',reserved_microusd:1000,actual_microusd:500,overrun,billing_unverified:billingUnverified}])
     if (url.endsWith('/v1/chat/completions')) return response({ choices:[{message:{content:JSON.stringify(directive)}}],usage:tokens })
@@ -52,6 +54,24 @@ function rpcBody(name: string): Record<string,number> {
   return JSON.parse(String(call?.[1]?.body)) as Record<string,number>
 }
 describe('Pages Functions AI con API simulate',() => {
+  it('mantiene i valori dichiarati nei turni utente e non usa quelli dei messaggi AI',async()=>{
+    const node=(id:string,kind:string,parent_id:string|null,year:number|null,quarter:number|null)=>({id,owner_id:userId,kind,parent_id,
+      title:id,description:'',year,quarter,horizon:null,expected_result:null,metric:null,unit:null,baseline:null,target:null,
+      current_value:null,qualitative:null,direction:null,mode:null,auto_metric:null,due_date:null,weight:1,weighted:false,
+      archived_at:null,created_at:'',updated_at:'',sync_version:1})
+    const nodes=[node('vision','vision',null,null,null),node('annual','annual','vision',2028,null),node('objective','objective','annual',2028,2)]
+    const fields={kind:'kr',parent_id:'objective',title:'Contenuti',metric:'Pubblicazioni',unit:'contenuti',baseline:0,target:10,
+      year:2028,quarter:2,weight:1,direction:'increase',mode:'conversational'}
+    mockNetwork({kind:'proposal',operation:{kind:'strategy_create',fields}},'reserved',true,undefined,false,undefined,false,nodes)
+    const send=(history:unknown[],text:string)=>assistant({request:new Request('https://app.test/api/assistant',{method:'POST',
+      headers:{authorization:'Bearer user-token','content-type':'application/json'},body:JSON.stringify({text,history})}),env})
+    const original='Crea un KR Contenuti con baseline 0, target 10 e modalità conversazionale'
+    const missing=await send([{role:'user',text:original},{role:'assistant',text:'È crescente.'}],'Procedi')
+    expect(await missing.json()).toMatchObject({turn:{kind:'question',text:expect.stringContaining('crescere')}})
+    const answered=await send([{role:'user',text:original},{role:'assistant',text:'La metrica deve crescere?'}],'Crescente')
+    expect(await answered.json()).toMatchObject({turn:{kind:'proposal',proposal:{action:{kind:'strategy',operation:'create',node:{year:2028,quarter:2,weight:1,target:10}}}}})
+    expect(vi.mocked(fetch).mock.calls.some(([input])=>String(input).includes('apply_strategic_operation'))).toBe(false)
+  })
   it('restituisce la risposta testuale dopo una finish_ai_usage con HTTP 204',async () => {
     const calls=mockNetwork({kind:'query',topic:'current'})
     const response=await assistant({ request:new Request('https://app.test/api/assistant',{method:'POST',
