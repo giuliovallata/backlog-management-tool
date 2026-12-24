@@ -130,6 +130,36 @@ test('Daily Focus manuale propone una sola attività dello Sprint e avvia solo d
   expect(state.sessions.filter(session => !session.ended_at)).toHaveLength(1)
 })
 
+test('Daily Focus online chiede una nuova durata per ogni alternativa senza stima', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities.push({ ...activity, id: 'unknown-b', title: 'Task B senza stima', type: 'task', priority: 'high',
+    estimate_points: null, estimate_minutes: null, rank: 2048 })
+  state.activities.push({ ...activity, id: 'unknown-c', title: 'Task C senza stima', type: 'task', priority: 'medium',
+    estimate_points: null, estimate_minutes: null, rank: 3072 })
+  await page.reload()
+  const focus = page.locator('.daily-focus')
+  await focus.getByLabel('Tempo disponibile').fill('45 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.getByText('Durata indicativa per “Story pianificata”')).toBeVisible()
+  await focus.getByLabel('Durata indicativa').fill('30 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Story pianificata')
+  await focus.getByRole('button', { name: 'Proponi alternativa' }).click()
+  await expect(focus.locator('.focus-proposal')).toHaveCount(0)
+  await expect(focus.getByText('Durata indicativa per “Task B senza stima”')).toBeVisible()
+  await expect(focus.getByLabel('Durata indicativa')).toHaveValue('')
+  await focus.getByLabel('Durata indicativa').fill('20 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Task B senza stima')
+  await focus.getByRole('button', { name: 'Proponi alternativa' }).click()
+  await expect(focus.locator('.focus-proposal')).toHaveCount(0)
+  await expect(focus.getByText('Durata indicativa per “Task C senza stima”')).toBeVisible()
+  await expect(focus.getByLabel('Durata indicativa')).toHaveValue('')
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.activities.map(item => [item.estimate_points, item.estimate_minutes])).toEqual([[3, null], [null, null], [null, null]])
+  expect(state.sprints[0]).toMatchObject({ capacity_minutes: 480, capacity_sp: 5 })
+})
+
 test('Daily Focus richiede conferma per inclusione atomica di un Task fuori Sprint', async ({ page }) => {
   const state = await openBoard(page)
   state.activities[0].status = 'done'
@@ -170,6 +200,38 @@ test('Daily Focus offline accoda l’avvio e converge alla riconnessione', async
   await context.setOffline(false)
   await expect.poll(() => state.transitionRequests.length).toBe(1)
   expect(state.sessions.filter(session => !session.ended_at)).toHaveLength(1)
+})
+
+test('Daily Focus offline non riusa la durata dichiarata per altre attività senza stima', async ({ page, context }) => {
+  const state = await openBoard(page)
+  state.activities.push({ ...activity, id: 'offline-unknown-b', title: 'Task offline B', type: 'task', priority: 'high',
+    estimate_points: null, estimate_minutes: null, rank: 2048 })
+  state.activities.push({ ...activity, id: 'offline-unknown-c', title: 'Task offline C', type: 'task', priority: 'medium',
+    estimate_points: null, estimate_minutes: null, rank: 3072 })
+  await page.reload()
+  await expect(page.getByText('Story pianificata')).toBeVisible()
+  await context.setOffline(true)
+  await page.reload()
+  const focus = page.locator('.daily-focus')
+  await focus.getByLabel('Tempo disponibile').fill('45 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.getByText('Durata indicativa per “Story pianificata”')).toBeVisible()
+  await focus.getByLabel('Durata indicativa').fill('30 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Story pianificata')
+  await focus.getByRole('button', { name: 'Proponi alternativa' }).click()
+  await expect(focus.getByText('Durata indicativa per “Task offline B”')).toBeVisible()
+  await expect(focus.getByLabel('Durata indicativa')).toHaveValue('')
+  await focus.getByLabel('Durata indicativa').fill('15 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Task offline B')
+  await focus.getByRole('button', { name: 'Proponi alternativa' }).click()
+  await expect(focus.getByText('Durata indicativa per “Task offline C”')).toBeVisible()
+  await expect(focus.getByLabel('Durata indicativa')).toHaveValue('')
+  await expect(page.locator('.sync-indicator')).not.toContainText('in attesa')
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.activities.map(item => [item.estimate_points, item.estimate_minutes])).toEqual([[3, null], [null, null], [null, null]])
+  expect(state.sprints[0]).toMatchObject({ capacity_minutes: 480, capacity_sp: 5 })
 })
 
 test('filtro e gerarchia Subtask restano utilizzabili su viewport Android', async ({ page }) => {

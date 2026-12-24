@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { includeInProgress, offlineClient, transitionActivity } from './api'
-import { focusFingerprint, parseFocusDuration, selectDailyFocus, type FocusProposal } from './dailyFocus'
+import { focusFingerprint, parseFocusDuration, selectDailyFocus, type FocusProposal, type FocusResult } from './dailyFocus'
 import { priorityLabels, statusLabels, type Activity } from './domain'
 import type { Snapshot } from './offline/model'
 
@@ -8,17 +8,24 @@ export default function DailyFocus({ snapshot, offline, refresh, request }: { sn
   const requestDuration = request ? /\b\d+(?:[,.]\d+)?\s*(?:minuto|minuti|min|ora|ore|h)\b/i.exec(request)?.[0] ?? '' : ''
   const [minutes, setMinutes] = useState(requestDuration)
   const [indicative, setIndicative] = useState('')
+  const [indicativeFor, setIndicativeFor] = useState<string | null>(null)
   const [excluded, setExcluded] = useState<Set<string>>(new Set())
   const [proposal, setProposal] = useState<FocusProposal | null>(null)
   const [message, setMessage] = useState(request ? requestDuration ? 'Durata riconosciuta dalla richiesta. Controllala e genera la proposta.' : 'Indica la durata disponibile prima di chiedere una proposta.' : '')
   const [busy, setBusy] = useState(false)
   const slot = parseFocusDuration(minutes)
   const hint = indicative ? parseFocusDuration(indicative) : null
-  function choose(event?: FormEvent) {
-    event?.preventDefault()
-    const result = selectDailyFocus(snapshot, slot ?? 0, hint, excluded)
+  const declared = indicativeFor && hint !== null ? { activityId: indicativeFor, minutes: hint } : null
+  function showResult(result: FocusResult) {
     setProposal(result.proposal)
     setMessage(result.question ?? result.message ?? '')
+    const target = result.requestedActivityId ?? (result.proposal?.activityId === indicativeFor ? indicativeFor : null)
+    if (target !== indicativeFor) { setIndicativeFor(target); setIndicative('') }
+  }
+  function choose(event?: FormEvent) {
+    event?.preventDefault()
+    if (indicativeFor && indicative && hint === null) { setProposal(null); setMessage('Indica una durata positiva in minuti o ore per questa singola sessione.'); return }
+    showResult(selectDailyFocus(snapshot, slot ?? 0, declared, excluded))
   }
   async function start() {
     if (!proposal) return
@@ -60,15 +67,15 @@ export default function DailyFocus({ snapshot, offline, refresh, request }: { sn
   const item: Activity | undefined = proposal ? snapshot.activities.find(row => row.id === proposal.activityId) : undefined
   return <section className="daily-focus"><h2>Daily Focus</h2><p>Una sola proposta in base al tempo che dichiari. Nessuna attività viene modificata prima della conferma.</p>
     {offline && <p>Offline: proposta su dati locali potenzialmente non aggiornati.</p>}
-    <form onSubmit={choose}><label>Tempo disponibile<input aria-label="Tempo disponibile" placeholder="45 minuti o 1 ora" value={minutes} onChange={event => { setMinutes(event.target.value); setProposal(null); setExcluded(new Set()) }} /></label>
-      <label>Durata indicativa della singola sessione, se richiesta<input aria-label="Durata indicativa" placeholder="Es. 30 minuti" value={indicative} onChange={event => { setIndicative(event.target.value); setProposal(null) }}/></label>
+    <form onSubmit={choose}><label>Tempo disponibile<input aria-label="Tempo disponibile" placeholder="45 minuti o 1 ora" value={minutes} onChange={event => { setMinutes(event.target.value); setProposal(null); setExcluded(new Set()); setIndicativeFor(null); setIndicative('') }} /></label>
+      {indicativeFor && <label>Durata indicativa per “{snapshot.activities.find(row => row.id === indicativeFor)?.title ?? 'attività richiesta'}”<input aria-label="Durata indicativa" placeholder="Es. 30 minuti" value={indicative} onChange={event => { setIndicative(event.target.value); setProposal(null) }}/></label>}
       <button>Proponi attività</button></form>
     {message && <p role="status">{message}</p>}
     {proposal && item && <article className="focus-proposal"><h3>{proposal.title}</h3><p>{proposal.type === 'story' ? 'User Story' : proposal.type === 'task' ? 'Task' : 'Subtask'} · {statusLabels[proposal.status]} · {priorityLabels[proposal.priority]} · {proposal.source}</p>
       <p>{proposal.durationMinutes === null ? 'Durata non certa' : `Durata residua o indicativa: ${proposal.durationMinutes} minuti`}</p><p>{proposal.reason}</p>
       <div className="actions"><button disabled={busy} onClick={() => void start()}>{proposal.status === 'in_progress' ? 'Prosegui attività' : 'Inizia attività'}</button>
-        <button className="secondary" disabled={busy} onClick={() => { const next = new Set(excluded).add(proposal.activityId); setExcluded(next); const result = selectDailyFocus(snapshot, slot ?? 0, hint, next); setProposal(result.proposal); setMessage(result.question ?? result.message ?? '') }}>Proponi alternativa</button>
+        <button className="secondary" disabled={busy} onClick={() => { const next = new Set(excluded).add(proposal.activityId); setExcluded(next); showResult(selectDailyFocus(snapshot, slot ?? 0, declared, next)) }}>Proponi alternativa</button>
         <button className="quiet" disabled={busy} onClick={() => { setProposal(null); setMessage('Proposta annullata. Nessuna modifica applicata.') }}>Annulla</button></div></article>}
-    {excluded.size > 0 && <button className="quiet" onClick={() => { setExcluded(new Set()); setProposal(null); setMessage('Ricerca azzerata.') }}>Ricomincia la ricerca</button>}
+    {excluded.size > 0 && <button className="quiet" onClick={() => { setExcluded(new Set()); setProposal(null); setIndicativeFor(null); setIndicative(''); setMessage('Ricerca azzerata.') }}>Ricomincia la ricerca</button>}
   </section>
 }
