@@ -1,4 +1,4 @@
-import { validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
+import { orderedChildren, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
 import { entriesForSprint, sprintMetrics, sprintState, type Sprint, type SprintActivity, type SprintInput, type TimeSession } from '../sprint'
 import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot } from '../strategy'
 
@@ -8,8 +8,8 @@ export type Snapshot = {
 export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy() })
 
 export type OperationKind =
-  | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder'
-  | 'sprint_create' | 'sprint_update' | 'sprint_add' | 'sprint_remove'
+  | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder' | 'subtask_reorder'
+  | 'sprint_create' | 'sprint_update' | 'sprint_add' | 'sprint_remove' | 'in_progress_include'
   | 'sprint_create_draft' | 'sprint_choose_active' | 'sprint_add_draft' | 'sprint_activate_draft'
   | 'transition' | 'sprint_close' | 'session_reconcile' | 'session_reconcile_many' | 'resolution_discard'
   | 'strategy_create' | 'strategy_update' | 'strategy_archive' | 'strategy_restore' | 'strategy_value'
@@ -42,9 +42,12 @@ function plannedSprint(snapshot: Snapshot, activityId: string): string | null {
   return active && snapshot.links.some(link => link.sprint_id === active.id && link.activity_id === activityId) ? active.id : null
 }
 function orderSignature(snapshot: Snapshot, priority: Priority) {
-  return snapshot.activities.filter(item => !item.archived_at && item.priority === priority)
+  return snapshot.activities.filter(item => !item.archived_at && item.type !== 'subtask' && item.priority === priority)
     .sort((a, b) => a.rank - b.rank || a.id.localeCompare(b.id))
     .map(item => ({ id: item.id, version: version(item) }))
+}
+function childSignature(snapshot: Snapshot, parentId: string) {
+  return orderedChildren(snapshot.activities, parentId).map(item => ({ id: item.id, version: version(item) }))
 }
 function sprintSignature(snapshot: Snapshot, sprintId: string) {
   return snapshot.links.filter(link => link.sprint_id === sprintId)
@@ -68,6 +71,8 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
     expected.version = version(requireActivity(snapshot, String(data.id)))
   } else if (kind === 'activity_reorder') {
     expected.order = orderSignature(snapshot, data.priority as Priority)
+  } else if (kind === 'subtask_reorder') {
+    expected.order = childSignature(snapshot, String(data.parent_id))
   } else if (kind === 'sprint_update' || kind === 'sprint_close' || kind === 'sprint_activate_draft') {
     expected.version = version(requireSprint(snapshot, String(data.id)))
     if (kind === 'sprint_close') {
@@ -75,6 +80,9 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
       expected.sessions = sessionSignature(snapshot, String(data.id))
     }
   } else if (kind === 'sprint_add' || kind === 'sprint_remove' || kind === 'sprint_add_draft') {
+    expected.sprint_version = version(requireSprint(snapshot, String(data.sprint_id)))
+    expected.activity_version = version(requireActivity(snapshot, String(data.activity_id)))
+  } else if (kind === 'in_progress_include') {
     expected.sprint_version = version(requireSprint(snapshot, String(data.sprint_id)))
     expected.activity_version = version(requireActivity(snapshot, String(data.activity_id)))
   } else if (kind === 'transition') {
@@ -85,6 +93,9 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
     expected.current_id = current?.id ?? null
     expected.current_session_id = open?.id ?? null
     expected.sprint_id = plannedSprint(snapshot, activity.id)
+    const active = activeSprint(snapshot)
+    expected.active_sprint_id = active?.id ?? null
+    expected.active_sprint_version = active ? version(active) : null
   } else if (kind === 'strategy_update' || kind === 'strategy_archive' || kind === 'strategy_restore' || kind === 'strategy_value') {
     const node = snapshot.strategy?.nodes.find(item => item.id === data.id)
     if (!node) throw new Error('Elemento strategico non trovato')
@@ -170,12 +181,14 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     const fields = data.fields as ActivityInput
     const message = validateActivity(fields, next.activities.filter(item => item.type === 'story' && !item.archived_at))
     if (message) throw new Error(message)
-    const rank = Math.max(0, ...next.activities.filter(item => item.priority === fields.priority).map(item => item.rank)) + 1024
+    const rank = Math.max(0, ...next.activities.filter(item => item.type !== 'subtask' && item.priority === fields.priority).map(item => item.rank)) + 1024
+    const subtaskRank = fields.type === 'subtask' ? Math.max(0, ...orderedChildren(next.activities, String(fields.parent_id)).map(item => item.subtask_rank ?? item.rank)) + 1024 : null
     next.activities.push({ ...fields, id, owner_id: String(data.owner_id), title: fields.title.trim(), status: 'todo', status_changed_at: null, rank,
-      archived_at: null, legacy_wip: false, created_at: now, updated_at: now, sync_version: 1 })
+      subtask_rank: subtaskRank, archived_at: null, legacy_wip: false, created_at: now, updated_at: now, sync_version: 1 })
   } else if (op.kind === 'activity_update') {
     const activity = requireActivity(next, String(data.id))
     const oldPriority = activity.priority
+    const oldType = activity.type, oldParent = activity.parent_id
     if (activity.archived_at) throw new Error('Attività archiviata')
     const fields = data.fields as Partial<ActivityInput>
     const updated = { ...activity, ...fields }
@@ -200,8 +213,13 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     }
     if (updated.type !== activity.type && next.activities.some(item => item.parent_id === activity.id)) throw new Error('La Story contiene Subtask')
     Object.assign(activity, nextVersion(updated), { updated_at: now })
+    if (updated.type !== oldType || updated.parent_id !== oldParent) {
+      activity.subtask_rank = updated.type === 'subtask'
+        ? Math.max(0, ...orderedChildren(next.activities.filter(item => item.id !== activity.id), String(updated.parent_id)).map(item => item.subtask_rank ?? item.rank)) + 1024
+        : null
+    }
     if (fields.priority && fields.priority !== oldPriority) {
-      activity.rank = Math.max(0, ...next.activities.filter(item => item.id !== activity.id && item.priority === fields.priority).map(item => item.rank)) + 1024
+      activity.rank = Math.max(0, ...next.activities.filter(item => item.id !== activity.id && item.type !== 'subtask' && item.priority === fields.priority).map(item => item.rank)) + 1024
     }
   } else if (op.kind === 'activity_archive') {
     const activity = requireActivity(next, String(data.id))
@@ -214,7 +232,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   } else if (op.kind === 'activity_reorder') {
     const ids = data.ids as string[]
     const priority = data.priority as Priority
-    const current = next.activities.filter(item => !item.archived_at && item.priority === priority)
+    const current = next.activities.filter(item => !item.archived_at && item.type !== 'subtask' && item.priority === priority)
     if (ids.length !== current.length || new Set(ids).size !== ids.length || ids.some(id => !current.some(item => item.id === id))) {
       throw new Error('Ordine non valido')
     }
@@ -222,6 +240,11 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       const activity = requireActivity(next, id)
       Object.assign(activity, nextVersion(activity), { rank: (index + 1) * 1024, updated_at: now })
     })
+  } else if (op.kind === 'subtask_reorder') {
+    const ids = data.ids as string[]
+    const current = orderedChildren(next.activities, String(data.parent_id))
+    if (ids.length !== current.length || new Set(ids).size !== ids.length || ids.some(id => !current.some(item => item.id === id))) throw new Error('Ordine Subtask non valido')
+    ids.forEach((id, index) => Object.assign(requireActivity(next, id), nextVersion(requireActivity(next, id)), { subtask_rank: (index + 1) * 1024, updated_at: now }))
   } else if (op.kind === 'sprint_create' || op.kind === 'sprint_create_draft' || op.kind === 'sprint_choose_active') {
     if (op.kind === 'sprint_create' && activeSprint(next)) throw new Error('Esiste già uno Sprint attivo')
     if (op.kind === 'sprint_choose_active') {
@@ -257,6 +280,12 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       next.links = next.links.filter(link => !(link.sprint_id === sprint.id && link.activity_id === activity.id))
     }
     Object.assign(sprint, nextVersion(sprint), { updated_at: now })
+  } else if (op.kind === 'in_progress_include') {
+    const sprint = requireSprint(next, String(data.sprint_id))
+    const activity = requireActivity(next, String(data.activity_id))
+    if (sprintState(sprint) !== 'active' || activity.status !== 'in_progress' || activity.archived_at || next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.id)) throw new Error('Inclusione non disponibile')
+    next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+    Object.assign(sprint, nextVersion(sprint), { updated_at: now })
   } else if (op.kind === 'sprint_activate_draft') {
     const sprint = requireSprint(next, String(data.id))
     if (sprintState(sprint) !== 'draft' || activeSprint(next)) throw new Error('Chiudi prima lo Sprint attivo')
@@ -267,8 +296,16 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (activity.archived_at || activity.legacy_wip || next.activities.some(item => item.legacy_wip)) throw new Error('Regolarizza prima le attività precedenti')
     if (!['todo','in_progress','blocked','done'].includes(status)) throw new Error('Stato non valido')
     if (activity.status === status) return next
+    const active = activeSprint(next)
+    if (!active) throw new Error('Crea o attiva uno Sprint prima di cambiare stato')
+    if (data.include_sprint_id) {
+      if (data.include_sprint_id !== active.id || plannedSprint(next, activity.id)) throw new Error('Appartenenza Sprint cambiata')
+      next.links.push({ sprint_id: active.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+      Object.assign(active, nextVersion(active), { updated_at: now })
+    } else if (!plannedSprint(next, activity.id)) throw new Error('Conferma prima l’inclusione nello Sprint')
     const current = next.activities.find(item => item.status === 'in_progress')
     const open = next.sessions.find(item => !item.ended_at)
+    if (status === 'in_progress' && current && current.id !== activity.id && !plannedSprint(next, current.id)) throw new Error('Includi prima l’attività corrente nello Sprint attivo')
     if ((current && !open) || (!current && open)) throw new Error('Sessione attiva incoerente')
     if (open && Date.parse(now) < Date.parse(open.started_at)) throw new Error('Orologio non coerente con la sessione')
     if (current && (status === 'in_progress' || current.id === activity.id)) {
@@ -285,15 +322,10 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   } else if (op.kind === 'sprint_close') {
     const sprint = requireSprint(next, String(data.id))
     if (sprintState(sprint) !== 'active') throw new Error('Sprint non attivo')
+    if (next.activities.some(item => item.status === 'in_progress' && !item.archived_at)) throw new Error('Ferma le attività In Progress prima di chiudere lo Sprint')
     if (next.sessions.some(item => item.sprint_id === sprint.id &&
       (Date.parse(item.started_at) > Date.parse(now) || item.ended_at && Date.parse(item.ended_at) > Date.parse(now)))) {
       throw new Error('Orario di chiusura non coerente con le sessioni')
-    }
-    for (const session of next.sessions.filter(item => item.sprint_id === sprint.id && !item.ended_at)) {
-      if (Date.parse(now) < Date.parse(session.started_at)) throw new Error('Orologio non coerente con la sessione')
-      session.ended_at = now
-      const activity = requireActivity(next, session.activity_id)
-      Object.assign(activity, nextVersion(activity), { status: 'todo', status_changed_at: now, updated_at: now })
     }
     const entries = entriesForSprint(sprint, next.links, next.activities)
     const metrics = sprintMetrics(sprint, entries, next.sessions, Date.parse(now))

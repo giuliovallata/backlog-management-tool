@@ -27,3 +27,27 @@
 .app-info p,.login .app-info p{margin:.35rem 0 0}
 .login .app-info{margin-top:1.4rem}
 .strategy-filters{display:flex;align-items:end;gap:1rem;flex-wrap:wrap;margin:1rem 0 1.5rem}.strategy-filters label{min-width:8rem}.strategy-filters label:last-child{display:flex;align-items:center;gap:.45rem}.strategy-filters input[type=checkbox],.strategy-sheet input[type=checkbox]{width:auto}.strategy-branch{margin:.65rem 0}.strategy-node{display:grid;grid-template-columns:auto 1fr auto;align-items:start;gap:.65rem;background:white;border:1px solid #dce3ed;border-radius:12px;padding:.9rem}.strategy-node h3{font-size:1.04rem;font-weight:750;margin:.2rem 0;overflow-wrap:anywhere}.strategy-node small{color:#64748b;font-weight:700}.strategy-node p{font-size:.84rem;color:#475569;margin:.2rem 0}.strategy-node .attention{color:#9a3412}.strategy-children{border-left:2px solid #cbd5e1;padding:.35rem 0 .35rem .8rem}.strategy-children>p{font-size:.86rem;color:#475569;margin:.45rem 0}.strategy-extra{border-top:1px solid #e2e8f0}.strategy-extra ul{padding-left:1.25rem}.strategy-extra li{margin:.4rem 0;overflow-wrap:anywhere}.strategy-sheet{width:min(100%,640px)}@media(max-width:650px){.strategy-filters{gap:.5rem}.strategy-filters label{min-width:6rem}.strategy-node{grid-template-columns:auto 1fr}.strategy-node>button:last-child{grid-column:2;justify-self:start}}
+.subtask-list{display:grid;gap:.5rem;margin-top:1rem;padding-left:1rem;border-left:2px solid #cbd5e1}.subtask-list .card{box-shadow:none;background:#f8fafc}.story-toggle{text-align:left;font-size:1.05rem;font-weight:750;overflow-wrap:anywhere}.daily-focus{display:grid;gap:.75rem;padding:1.25rem;margin:1rem 0;background:#fff;border:1px solid #cbd5e1;border-radius:14px}.daily-focus h2{font-size:1.2rem;font-weight:750}.daily-focus p{font-size:.88rem;color:#475569}.daily-focus form{display:grid;grid-template-columns:repeat(2,minmax(0,1fr)) auto;gap:.7rem;align-items:end}.focus-proposal{padding:1rem;background:#eff6ff;border:1px solid #bfdbfe;border-radius:10px}.focus-proposal h3{font-size:1.1rem;font-weight:750}.focus-proposal .actions{justify-content:start;flex-wrap:wrap}.assistant-focus{overflow-y:auto;max-height:45%;border:1px solid #cbd5e1;border-radius:10px}.assistant-focus .daily-focus{margin:0;border:0}.assistant-focus .daily-focus form{grid-template-columns:1fr}.linked-activities{display:grid;gap:.65rem;min-width:0}.linked-activities .actions{flex-wrap:wrap}.linked-activities select{min-width:0}@media(max-width:700px){.daily-focus form{grid-template-columns:1fr}.subtask-list{padding-left:.6rem}.subtask-list .card{padding:.75rem}.focus-proposal .actions button{flex:1}}
+
+.estimate-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.5rem}
+.estimate-fields small{grid-column:1/-1;color:#64748b}
+.editor-membership{padding:1rem;border:1px solid #dce3ed;border-radius:10px;display:grid;gap:.45rem}
+.editor-membership h3{font-weight:750}
+.editor-membership button{justify-self:start}
+.planning-list{display:grid;gap:.7rem;max-height:34rem;overflow:auto;padding-right:.2rem}
+.planning-item{border:1px solid #dce3ed;border-radius:10px;background:#fff}
+.planning-item-main{padding:.8rem}
+.planning-item-main label{display:flex;align-items:center;gap:.55rem}
+.planning-item-main input[type=checkbox]{width:auto;min-width:1.2rem;min-height:1.2rem}
+.planning-item-main p{margin:.35rem 0}
+.planning-item-main details{margin-top:.45rem}
+.planning-item-main summary{cursor:pointer}
+.planning-item-main h4{font-weight:700;margin-top:.5rem}
+.planning-description{white-space:pre-wrap;overflow-wrap:anywhere}
+.planning-item-main ul{padding-left:1.2rem}
+.planning-children{display:grid;gap:.4rem;padding:.2rem .7rem .7rem 1.4rem}
+.planning-child{border-left:3px solid #94a3b8}
+.planning-summary{border-top:1px solid #dce3ed;padding-top:.8rem;display:grid;gap:.4rem}
+.planning-summary h3{font-weight:750}
+.planning-summary .actions{margin-top:.2rem}
+@media(max-width:650px){.planning-list{max-height:28rem}.planning-children{padding-left:.8rem}.planning-summary .actions{flex-wrap:wrap}}

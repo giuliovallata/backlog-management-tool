@@ -12,6 +12,7 @@ export type Activity = {
   created_at: string; updated_at: string; archived_at: string | null; legacy_wip: boolean;
   status_changed_at?: string | null;
   sync_version?: number
+  subtask_rank?: number | null
 }
 export type ActivityInput = Pick<Activity, 'title' | 'description' | 'type' | 'parent_id' | 'priority' | 'status' | 'estimate_points' | 'estimate_minutes' | 'due_date'>
 
@@ -48,6 +49,49 @@ export function formatHours(minutes: number | null): string {
   return new Intl.NumberFormat('it-IT', { maximumFractionDigits: 2 }).format(minutes / 60)
 }
 
+export function parseHoursMinutes(hoursRaw: string, minutesRaw: string): { minutes: number | null; error: string | null } {
+  const hoursText = hoursRaw.trim(), minutesText = minutesRaw.trim()
+  if (!hoursText && !minutesText) return { minutes: null, error: null }
+  if ((hoursText && !/^\d+$/.test(hoursText)) || (minutesText && !/^\d+$/.test(minutesText))) {
+    return { minutes: null, error: 'Inserisci ore e minuti interi non negativi.' }
+  }
+  const hours = Number(hoursText || '0'), minutes = Number(minutesText || '0')
+  const total = hours * 60 + minutes
+  if (!Number.isSafeInteger(total) || total > 2147483647 || minutes >= 60 || total <= 0) {
+    return { minutes: null, error: 'La stima deve essere positiva, con minuti da 0 a 59.' }
+  }
+  return { minutes: total, error: null }
+}
+
+export function parseEstimatedDuration(raw: string): { minutes: number | null; error: string | null } {
+  const text = raw.trim().toLocaleLowerCase('it-IT')
+  if (!text) return { minutes: null, error: null }
+  const combined = /^(\d+)\s*(?:h|ora|ore)\s+(?:e\s+)?(\d+)\s*(?:minuto|minuti|min)$/.exec(text)
+  if (combined) return parseHoursMinutes(combined[1], combined[2])
+  const minutes = /^(\d+)\s*(?:minuto|minuti|min)$/.exec(text)
+  if (minutes) {
+    const total = Number(minutes[1])
+    return Number.isSafeInteger(total) && total > 0 && total <= 2147483647
+      ? { minutes: total, error: null }
+      : { minutes: null, error: 'La stima deve essere positiva e in minuti interi.' }
+  }
+  const hours = /^(\d+)(?:[,.](\d{1,2}))?\s*(?:h|ora|ore)$/.exec(text)
+  if (hours) {
+    const cents = Number(hours[1]) * 100 + Number((hours[2] ?? '').padEnd(2, '0'))
+    const total = cents * 3 / 5
+    return Number.isSafeInteger(total) && total > 0 && total <= 2147483647
+      ? { minutes: total, error: null }
+      : { minutes: null, error: 'La durata in ore deve corrispondere a minuti interi positivi.' }
+  }
+  return { minutes: null, error: 'Indica la stima in minuti o ore, per esempio 50 min o 1 h 20 min.' }
+}
+
+export function formatEstimateMinutes(minutes: number | null): string {
+  if (minutes === null) return ''
+  const hours = Math.floor(minutes / 60), remainder = minutes % 60
+  return `${hours ? `${hours} h` : ''}${hours && remainder ? ' ' : ''}${remainder ? `${remainder} min` : ''}` || '0 min'
+}
+
 export function validateActivity(input: ActivityInput, stories: Activity[]): string | null {
   if (!input.title.trim()) return 'Inserisci un titolo.'
   if (input.title.trim().length > 200) return 'Il titolo non può superare 200 caratteri.'
@@ -56,7 +100,7 @@ export function validateActivity(input: ActivityInput, stories: Activity[]): str
   if (input.type === 'story' && input.estimate_minutes !== null) return 'Le User Story si stimano in SP.'
   if (input.type !== 'story' && input.estimate_points !== null) return 'Task e Subtask si stimano in ore.'
   if (input.estimate_points !== null && (!Number.isFinite(input.estimate_points) || input.estimate_points <= 0)) return 'La stima deve essere positiva.'
-  if (input.estimate_minutes !== null && (!Number.isInteger(input.estimate_minutes) || input.estimate_minutes <= 0)) return 'La stima deve essere positiva.'
+  if (input.estimate_minutes !== null && (!Number.isSafeInteger(input.estimate_minutes) || input.estimate_minutes <= 0 || input.estimate_minutes > 2147483647)) return 'La stima deve essere positiva e in minuti interi.'
   return null
 }
 
@@ -65,9 +109,23 @@ export function sortActivities(items: Activity[]): Activity[] {
 }
 
 export function movedIds(items: Activity[], selected: Activity, direction: -1 | 1): string[] | null {
-  const ids = sortActivities(items.filter(a => a.priority === selected.priority)).map(a => a.id)
+  const ids = sortActivities(items.filter(a => a.type !== 'subtask' && a.priority === selected.priority)).map(a => a.id)
   const index = ids.indexOf(selected.id)
   const target = index + direction
+  if (index < 0 || target < 0 || target >= ids.length) return null
+  ;[ids[index], ids[target]] = [ids[target], ids[index]]
+  return ids
+}
+
+export function orderedChildren(items: Activity[], parentId: string): Activity[] {
+  return items.filter(item => !item.archived_at && item.type === 'subtask' && item.parent_id === parentId)
+    .sort((a, b) => (a.subtask_rank ?? Number.MAX_SAFE_INTEGER) - (b.subtask_rank ?? Number.MAX_SAFE_INTEGER) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+}
+
+export function movedChildIds(items: Activity[], selected: Activity, direction: -1 | 1): string[] | null {
+  if (selected.type !== 'subtask' || !selected.parent_id) return null
+  const ids = orderedChildren(items, selected.parent_id).map(item => item.id)
+  const index = ids.indexOf(selected.id), target = index + direction
   if (index < 0 || target < 0 || target >= ids.length) return null
   ;[ids[index], ids[target]] = [ids[target], ids[index]]
   return ids

@@ -7,8 +7,9 @@ async function setup(page: Page, withActive=false) {
   const active={...story,id:'00000000-0000-0000-0000-000000000043',title:'Task corrente',
     type:'task',status:'in_progress',estimate_points:null,estimate_minutes:60}
   const activeSession={id:'00000000-0000-0000-0000-000000000044',owner_id:owner,activity_id:active.id,
-    sprint_id:null,started_at:new Date(Date.now()-60000).toISOString(),ended_at:null as string|null}
-  const state={ activities:withActive ? [{...story},active] : [{...story}], sprints:[] as unknown[],links:[] as unknown[],
+    sprint_id:withActive ? 's' : null,started_at:new Date(Date.now()-60000).toISOString(),ended_at:null as string|null}
+  const state={ activities:withActive ? [{...story},active] : [{...story}], sprints:withActive ? [{id:'s',owner_id:owner,starts_on:'2026-01-01',ends_on:'2026-01-07',goal:null,capacity_minutes:480,capacity_sp:8,closed_at:null,closed_metrics:null,created_at:'',updated_at:'',sync_version:1,lifecycle_state:'active'}] : [] as unknown[],
+    links:withActive ? [{sprint_id:'s',activity_id:story.id,owner_id:owner,added_at:'',closed_snapshot:null},{sprint_id:'s',activity_id:active.id,owner_id:owner,added_at:'',closed_snapshot:null}] : [] as unknown[],
     sessions:(withActive ? [activeSession] : []) as Array<typeof activeSession>,
     operations:[] as Array<{p_kind:string;p_data:Record<string,unknown>}>, turn:null as unknown,
     assistantCalls:0,transcripts:0,budgetExhausted:false }
@@ -89,6 +90,24 @@ test('consultazione e creazione guidata richiedono conferma, Subtask selezionabi
   expect((created[0].p_data.fields as {title:string}).title).toBe('Story corretta')
   expect((created[1].p_data.fields as {parent_id:string}).parent_id).toBe(created[0].p_data.id)
   await expect(page.getByRole('region',{name:'Proposta AI'})).toHaveCount(0)
+})
+
+test('richiesta naturale Daily Focus usa il ranking deterministico senza chiamate AI aggiuntive',async ({page}) => {
+  const state=await setup(page)
+  await page.getByRole('button',{name:'Assistente AI'}).click()
+  await page.getByLabel('Scrivi all’assistente').fill('Ho 45 minuti, cosa posso fare?')
+  await page.getByRole('button',{name:'Invia'}).click()
+  const focus=page.locator('.assistant-focus')
+  await expect(focus.getByLabel('Tempo disponibile')).toHaveValue('45 minuti')
+  await focus.getByRole('button',{name:'Proponi attività'}).click()
+  await expect(focus).toContainText('singola sessione')
+  await focus.getByLabel('Durata indicativa').fill('30 minuti')
+  await focus.getByRole('button',{name:'Proponi attività'}).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Story esistente')
+  expect(state.assistantCalls).toBe(0)
+  expect(state.operations).toHaveLength(0)
+  await focus.getByRole('button',{name:'Annulla'}).click()
+  expect(state.operations).toHaveLength(0)
 })
 
 test('rifiuto, modifica esistente e budget esaurito non producono scritture implicite',async ({page}) => {

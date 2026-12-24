@@ -41,9 +41,10 @@ function touched(op: SyncOperation): string[] {
     return [`activity:${data.id}`, ...(priority ? [`priority:${priority}`] : [])]
   }
   if (op.kind === 'activity_reorder') return [`priority:${data.priority}`]
-  if (op.kind === 'sprint_add' || op.kind === 'sprint_remove' || op.kind === 'sprint_add_draft') return [`sprint:${data.sprint_id}`, `activity:${data.activity_id}`]
+  if (op.kind === 'subtask_reorder') return [`story:${data.parent_id}`]
+  if (op.kind === 'sprint_add' || op.kind === 'sprint_remove' || op.kind === 'sprint_add_draft' || op.kind === 'in_progress_include') return [`sprint:${data.sprint_id}`, `activity:${data.activity_id}`]
   if (op.kind.startsWith('sprint_')) return [`sprint:${data.id}`]
-  if (op.kind === 'transition') return ['wip', `activity:${data.activity_id}`]
+  if (op.kind === 'transition') return ['wip', `activity:${data.activity_id}`, ...(data.include_sprint_id ? [`sprint:${data.include_sprint_id}`] : [])]
   if (op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') return ['wip',
     `activity:${(data.local_session as TimeSession)?.activity_id}`,
     ...(op.expected.remote_sessions as TimeSession[] | undefined ?? []).map(session => `activity:${session.activity_id}`)]
@@ -67,11 +68,11 @@ function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOpera
     }
   }
   const id = typeof data.activity_id === 'string' ? data.activity_id : typeof data.id === 'string' ? data.id : null
-  if (id && (op.kind.startsWith('activity_') || op.kind === 'transition')) {
+  if (id && (op.kind.startsWith('activity_') || op.kind === 'transition' || op.kind === 'subtask_reorder')) {
     const local = previous.activities.find(item => item.id === id)
     if (local) target.activities = [...target.activities.filter(item => item.id !== id), local]
   }
-  const sprintId = typeof data.sprint_id === 'string' ? data.sprint_id : op.kind.startsWith('sprint_') ? String(data.id) : null
+  const sprintId = typeof data.sprint_id === 'string' ? data.sprint_id : op.kind.startsWith('sprint_') ? String(data.id) : op.kind === 'transition' && typeof data.include_sprint_id === 'string' ? data.include_sprint_id : null
   if (sprintId) {
     const local = previous.sprints.find(item => item.id === sprintId)
     if (local) target.sprints = [...target.sprints.filter(item => item.id !== sprintId), local]
@@ -118,6 +119,7 @@ export class OfflineClient {
       initialized: Boolean(this.document?.initialized) }
   }
   snapshot(): Snapshot { return this.document?.view ?? emptySnapshot() }
+  confirmedSnapshot(): Snapshot { return this.document?.confirmed ?? emptySnapshot() }
   pendingCount(): number { return this.document?.operations.length ?? 0 }
   lock() {
     this.ownerId = null; this.scope = null; this.document = null
@@ -412,8 +414,8 @@ export class OfflineClient {
       if (choice === 'remote') { op.kind = 'resolution_discard'; op.expected = {} }
       else {
         if (!remoteSnapshot) throw new Error('Stato remoto non disponibile')
-        if (op.kind === 'activity_reorder') {
-          const remoteIds = remoteSnapshot.activities.filter(item => !item.archived_at && item.priority === op.data.priority)
+        if (op.kind === 'activity_reorder' || op.kind === 'subtask_reorder') {
+          const remoteIds = remoteSnapshot.activities.filter(item => !item.archived_at && (op.kind === 'activity_reorder' ? item.type !== 'subtask' && item.priority === op.data.priority : item.type === 'subtask' && item.parent_id === op.data.parent_id))
             .map(item => item.id).sort()
           const localIds = [...op.data.ids as string[]].sort()
           if (JSON.stringify(remoteIds) !== JSON.stringify(localIds)) {
@@ -421,6 +423,12 @@ export class OfflineClient {
           }
         }
         if (op.kind === 'sprint_close') op.data.at = new Date().toISOString()
+        if (op.kind === 'transition') {
+          const active = remoteSnapshot.sprints.find(item => item.lifecycle_state === 'active' || !item.lifecycle_state && !item.closed_at)
+          if (!active) throw new Error('Crea o attiva uno Sprint prima di riprovare la transizione')
+          if (remoteSnapshot.activities.find(item => item.id === op.data.activity_id)?.status === op.data.status) throw new Error('Lo stato remoto è già quello richiesto. Conserva il remoto per evitare sessioni duplicate.')
+          op.data.include_sprint_id = remoteSnapshot.links.some(link => link.sprint_id === active.id && link.activity_id === op.data.activity_id) ? null : active.id
+        }
         current.confirmed = remoteSnapshot
         op.expected = makeOperation(remoteSnapshot, op.kind, op.data).expected
       }

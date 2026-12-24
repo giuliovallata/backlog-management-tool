@@ -26,6 +26,19 @@ describe('proiezione locale offline', () => {
     expect(snapshot.activities[1].parent_id).toBe('local-story')
     expect(createStory.id).not.toBe(createSubtask.id)
   })
+  it('conserva stime al minuto offline e richiede stima/Story per la pianificazione manuale', () => {
+    let data: Snapshot = { activities: [story, { ...task, id: 'fifty', estimate_minutes: 50 },
+      { ...task, id: 'eighty', estimate_minutes: 80 }, { ...task, id: 'missing', estimate_minutes: null },
+      { ...task, id: 'child', type: 'subtask', parent_id: story.id, estimate_minutes: 75 }],
+      sprints: [{ id: 's', owner_id: owner, starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null,
+        capacity_minutes: 120, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', lifecycle_state: 'active' }],
+      links: [], sessions: [] }
+    expect(() => applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: 'missing' }))).toThrow('Stima necessaria')
+    expect(() => applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: 'child' }))).toThrow('User Story')
+    for (const id of ['a', 'fifty', 'eighty', 'child']) data = applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: id }))
+    expect(data.activities.filter(item => ['fifty', 'eighty', 'child'].includes(item.id)).map(item => item.estimate_minutes)).toEqual([50, 80, 75])
+    expect(data.links.map(link => link.activity_id)).toEqual(['a', 'fifty', 'eighty', 'child'])
+  })
 
   it('applica WIP 1, sessioni e chiusura Sprint con timestamp registrati', () => {
     let snapshot: Snapshot = { activities: [story, task], sprints: [{ id: 's', owner_id: owner,
@@ -42,7 +55,11 @@ describe('proiezione locale offline', () => {
     }, 'op-4'))
     expect(snapshot.activities.filter(item => item.status === 'in_progress').map(item => item.id)).toEqual(['b'])
     expect(snapshot.sessions.find(item => item.id === 'session-a')?.ended_at).toBe('2026-03-02T10:30:00Z')
-    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'op-5'))
+    expect(() => applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'blocked-close'))).toThrow('Ferma le attività In Progress')
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
+      activity_id: 'b', status: 'todo', at: '2026-03-02T11:00:00Z', new_session_id: null
+    }, 'op-5'))
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'op-6'))
     expect(snapshot.sessions.find(item => item.id === 'session-b')?.ended_at).toBe('2026-03-02T11:00:00Z')
     expect(snapshot.sprints[0].closed_metrics?.actual_seconds).toBe(3600)
     expect(snapshot.sprints[0].closed_metrics?.planned_sp).toBe(5)
@@ -62,5 +79,32 @@ describe('proiezione locale offline', () => {
     }, 'op-2'))
     expect(withStory.sprints.map(item => item.lifecycle_state)).toEqual(['active', 'draft'])
     expect(withStory.links).toHaveLength(1)
+  })
+
+  it('richiede Sprint attivo e include atomicamente il solo Subtask prima della transizione', () => {
+    const child: Activity = { ...task, id: 'child', type: 'subtask', parent_id: story.id, subtask_rank: 1024 }
+    const active: Snapshot = { activities: [story, child], sprints: [{ id: 's', owner_id: owner,
+      starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null, capacity_minutes: 480,
+      capacity_sp: 8, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', sync_version: 1,
+      lifecycle_state: 'active' }], links: [], sessions: [] }
+    const plain = makeOperation(active, 'transition', { activity_id: child.id, status: 'in_progress', at: '2026-03-02T10:00:00Z', new_session_id: 'session' })
+    expect(() => applyOperation(active, plain)).toThrow('Conferma prima l’inclusione')
+    expect(active.links).toHaveLength(0)
+    const compound = makeOperation(active, 'transition', { ...plain.data, include_sprint_id: 's' })
+    const after = applyOperation(active, compound)
+    expect(after.links.map(link => link.activity_id)).toEqual(['child'])
+    expect(after.sessions).toMatchObject([{ activity_id: 'child', sprint_id: 's' }])
+    expect(after.activities.find(item => item.id === story.id)?.status).toBe('todo')
+    expect(() => applyOperation({ ...active, sprints: [] }, compound)).toThrow('Crea o attiva uno Sprint')
+  })
+
+  it('riordina i Subtask indipendentemente da Story e priorità', () => {
+    const a: Activity = { ...task, id: 'a-child', type: 'subtask', parent_id: story.id, priority: 'highest', subtask_rank: 1024 }
+    const b: Activity = { ...task, id: 'b-child', type: 'subtask', parent_id: story.id, priority: 'low', subtask_rank: 2048 }
+    const before: Snapshot = { activities: [story, a, b], sprints: [], links: [], sessions: [] }
+    const after = applyOperation(before, makeOperation(before, 'subtask_reorder', { parent_id: story.id, ids: [b.id, a.id] }))
+    expect(after.activities.find(item => item.id === b.id)?.subtask_rank).toBe(1024)
+    expect(after.activities.find(item => item.id === a.id)?.priority).toBe('highest')
+    expect(after.activities.find(item => item.id === story.id)?.rank).toBe(story.rank)
   })
 })
