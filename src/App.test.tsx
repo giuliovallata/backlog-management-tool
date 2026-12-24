@@ -140,11 +140,11 @@ describe('accesso e creazione', () => {
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
     fireEvent.change(await screen.findByLabelText('Stato Task attivo'), { target: { value: 'in_progress' } })
-    await waitFor(() => expect(transition).toHaveBeenNthCalledWith(2, 'a', 'in_progress', true, 'other'))
+    await waitFor(() => expect(transition).toHaveBeenNthCalledWith(2, 'a', 'in_progress', true, 'other', false, null))
     expect(window.confirm).toHaveBeenCalled()
     vi.restoreAllMocks()
   })
-  it('richiede conferma per regolarizzare lo stato legacy', async () => {
+  it('richiede inclusione nello Sprint prima di regolarizzare lo stato legacy', async () => {
     list.mockResolvedValue([{ id: 'old', owner_id: fakeUser.id, title: 'Vecchio task', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'in_progress', estimate_points: null, estimate_minutes: 60, due_date: null, archived_at: null, legacy_wip: true, created_at: '', updated_at: '' }])
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<App />)
@@ -153,7 +153,8 @@ describe('accesso e creazione', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
     fireEvent.change(await screen.findByLabelText('Attività da riprendere'), { target: { value: 'old' } })
     fireEvent.click(screen.getByRole('button', { name: 'Conferma regolarizzazione' }))
-    await waitFor(() => expect(regularize).toHaveBeenCalledWith('old'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Crea o attiva uno Sprint')
+    expect(regularize).not.toHaveBeenCalled()
     vi.restoreAllMocks()
   })
   it('mostra le sessioni anche per un Task fuori dallo Sprint', async () => {

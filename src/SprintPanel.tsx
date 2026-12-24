@@ -2,6 +2,8 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { activateDraft, addSprintActivity, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
 import { formatHours, priorities, priorityLabels, sortActivities, statusLabels, type Activity, type Status } from './domain'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
+import DailyFocus from './DailyFocus'
+import type { SyncStatus } from './offline/client'
 
 function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -54,10 +56,10 @@ function ActivitySessions({ entry, sessions, activities, now, closed }: { entry:
   </details>
 }
 
-export default function SprintPanel({ view, ownerId, activities, sprints, links, sessions, refresh, report, changeStatus, openActivity }: {
+export default function SprintPanel({ view, ownerId, activities, sprints, links, sessions, refresh, report, changeStatus, openActivity, syncStatus }: {
   view: 'sprint' | 'history'; ownerId: string; activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[];
   refresh: () => Promise<void>; report: (message: string) => void; changeStatus: (activity: Activity, status: Status) => Promise<boolean>;
-  openActivity: (activity: Activity) => void
+  openActivity: (activity: Activity) => void; syncStatus: SyncStatus
 }) {
   const [editing, setEditing] = useState(false)
   const [chosenHistory, setChosenHistory] = useState('')
@@ -100,6 +102,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     finally { setBusy(false) }
   }
   async function remove(entry: SprintEntry) {
+    if (entry.status === 'in_progress') { report('Cambia prima lo stato dell’attività In Progress per rimuoverla.'); return }
     if (!active || !window.confirm(`Rimuovere “${entry.title}” dallo Sprint? L'attività resta nel Product Backlog.`)) return
     setBusy(true)
     try { await removeSprintActivity(active.id, entry.id); await refresh() }
@@ -108,21 +111,19 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   }
   async function finish() {
     if (!active) return
+    if (entries.some(entry => entry.status === 'in_progress')) { report('Cambia prima lo stato delle attività In Progress per chiudere lo Sprint.'); return }
     const incomplete = entries.filter(entry => entry.status !== 'done').length
     if (!window.confirm(`Chiudere lo Sprint? ${incomplete} attività incomplete resteranno nel Product Backlog senza carryover automatico.`)) return
     setBusy(true)
     try {
-      const result = await closeSprint(active.id)
-      if (result.requires_confirmation) {
-        if (!window.confirm(`Ci sono ${result.active_count} timer attivi nello Sprint. Fermarli e riportare le attività a To Do?`)) return
-        await closeSprint(active.id, true)
-      }
+      await closeSprint(active.id)
       await refresh()
     } catch (cause) { report(cause instanceof Error ? cause.message : 'Chiusura non riuscita') }
     finally { setBusy(false) }
   }
-  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/>{draftList}</>}</main>
+  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh}/><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/>{draftList}</>}</main>
   return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button onClick={() => void finish()} disabled={busy}>Chiudi Sprint</button></div>}</div>
+    {view === 'sprint' && <DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh}/>}
     {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
     {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
     {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatHours(metrics.independent_task_estimate_minutes)} h</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}

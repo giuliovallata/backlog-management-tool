@@ -142,4 +142,29 @@ if ! (grep -q 'applied' "$output_a" && grep -q 'field_conflict' "$output_b") &&
   echo 'Le modifiche strategiche concorrenti non hanno segnalato il conflitto' >&2
   exit 1
 fi
+apply_sql_file increment02test supabase/migrations/20260101000010_daily_focus.sql
+apply_sql_file increment02test supabase/tests/increment_06.sql
+sprint_version="$(docker exec "$container" psql -U postgres -d increment02test -At -c "select sync_version from public.sprints where id='20000000-0000-0000-0000-000000000151'")"
+task_version="$(docker exec "$container" psql -U postgres -d increment02test -At -c "select sync_version from public.activities where id='30000000-0000-0000-0000-000000000154'")"
+child_version="$(docker exec "$container" psql -U postgres -d increment02test -At -c "select sync_version from public.activities where id='30000000-0000-0000-0000-000000000153'")"
+run_inc6_transition() {
+  local activity_id="$1" operation_id="$2" session_id="$3" target_version="$4"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000151',false); select public.apply_offline_operation('$operation_id','transition',jsonb_build_object('activity_id','$activity_id','status','in_progress','at',clock_timestamp(),'new_session_id','$session_id','include_sprint_id','20000000-0000-0000-0000-000000000151'),jsonb_build_object('target_version',$target_version,'current_id',null,'current_session_id',null,'sprint_id',null,'active_sprint_id','20000000-0000-0000-0000-000000000151','active_sprint_version',$sprint_version));"
+}
+run_inc6_transition '30000000-0000-0000-0000-000000000154' '40000000-0000-0000-0000-000000000158' '50000000-0000-0000-0000-000000000158' "$task_version" > "$output_a" &
+first_pid=$!
+run_inc6_transition '30000000-0000-0000-0000-000000000153' '40000000-0000-0000-0000-000000000159' '50000000-0000-0000-0000-000000000159' "$child_version" > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.activities where owner_id='00000000-0000-0000-0000-000000000151' and status='in_progress'),(select count(*) from public.time_sessions where owner_id='00000000-0000-0000-0000-000000000151' and ended_at is null),(select count(*) from public.sync_receipts where operation_id in ('40000000-0000-0000-0000-000000000158','40000000-0000-0000-0000-000000000159'));")"
+if [ "$counts" != '1|1|1' ]; then echo "Concorrenza Incremento 6 non valida: $counts" >&2; exit 1; fi
+if ! (grep -q 'applied' "$output_a" && grep -q 'sprint_inclusion_required' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'sprint_inclusion_required' "$output_a"); then
+  echo 'La seconda inclusione concorrente non ha prodotto un conflitto esplicito' >&2
+  exit 1
+fi
+apply_sql_file increment02legacy supabase/migrations/20260101000010_daily_focus.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

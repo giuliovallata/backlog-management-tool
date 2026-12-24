@@ -42,6 +42,9 @@ export async function deleteActivity(id: string): Promise<void> { await requireC
 export async function reorderActivities(priority: Priority, ids: string[]): Promise<void> {
   await requireClient().enqueue('activity_reorder', { priority, ids })
 }
+export async function reorderSubtasks(parentId: string, ids: string[]): Promise<void> {
+  await requireClient().enqueue('subtask_reorder', { parent_id: parentId, ids })
+}
 export async function createSprint(input: SprintInput, ownerId: string): Promise<void> {
   await requireClient().enqueue('sprint_create', { id: crypto.randomUUID(), owner_id: ownerId, fields: input })
 }
@@ -57,18 +60,36 @@ export async function addSprintActivity(sprintId: string, activityId: string): P
 export async function removeSprintActivity(sprintId: string, activityId: string): Promise<void> {
   await requireClient().enqueue('sprint_remove', { sprint_id: sprintId, activity_id: activityId })
 }
-export type TransitionResult = { changed?: boolean; requires_confirmation?: boolean; current_id?: string; current_title?: string }
-export async function transitionActivity(activityId: string, status: string, confirmSwitch = false, expectedCurrent: string | null = null): Promise<TransitionResult> {
+export async function includeInProgress(sprintId: string, activityId: string): Promise<void> {
+  await requireClient().enqueue('in_progress_include', { sprint_id: sprintId, activity_id: activityId })
+}
+export type TransitionResult = { changed?: boolean; requires_confirmation?: boolean; requires_inclusion?: boolean; current_id?: string; current_title?: string; sprint_id?: string; sprint_title?: string }
+export async function transitionActivity(activityId: string, status: string, confirmSwitch = false, expectedCurrent: string | null = null, confirmInclude = false, expectedSprint: string | null = null): Promise<TransitionResult> {
   const client = requireClient()
-  const current = client.snapshot().activities.find(item => item.status === 'in_progress' && !item.legacy_wip)
-  const target = client.snapshot().activities.find(item => item.id === activityId)
+  const snapshot = client.snapshot()
+  const current = snapshot.activities.find(item => item.status === 'in_progress' && !item.legacy_wip)
+  const target = snapshot.activities.find(item => item.id === activityId)
   if (!target) throw new Error('Attività non trovata')
   if (target.status === status) return { changed: false }
+  const sprint = snapshot.sprints.find(item => item.lifecycle_state === 'active' || !item.lifecycle_state && !item.closed_at)
+  if (!sprint) throw new Error('Crea o attiva uno Sprint prima di cambiare stato')
+  const include = !snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === activityId)
+  if (status === 'in_progress' && current && current.id !== activityId &&
+    !snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === current.id)) {
+    throw new Error(`Includi prima “${current.title}” nello Sprint attivo per cambiare attività`)
+  }
+  if (confirmInclude && (expectedSprint !== sprint.id || !include)) throw new Error('L’appartenenza allo Sprint è cambiata, riprova')
+  const switchNeeded = status === 'in_progress' && Boolean(current && current.id !== activityId)
+  if (include && !confirmInclude || switchNeeded && !confirmSwitch) return {
+    requires_confirmation: true, requires_inclusion: include, sprint_id: sprint.id,
+    sprint_title: sprint.goal || `${sprint.starts_on} → ${sprint.ends_on}`,
+    current_id: switchNeeded ? current?.id : undefined, current_title: switchNeeded ? current?.title : undefined
+  }
   if (status === 'in_progress' && current && current.id !== activityId) {
-    if (!confirmSwitch) return { requires_confirmation: true, current_id: current.id, current_title: current.title }
     if (expectedCurrent !== current.id) throw new Error('L’attività corrente è cambiata, riprova')
   }
   await client.enqueue('transition', { activity_id: activityId, status, at: new Date().toISOString(),
+    include_sprint_id: include ? sprint.id : null,
     new_session_id: status === 'in_progress' ? crypto.randomUUID() : null })
   return { changed: true }
 }
@@ -80,11 +101,11 @@ export async function regularizeLegacyWip(resumeId: string | null): Promise<void
   if (error) throw error
   await client.sync()
 }
-export type CloseResult = { closed?: boolean; requires_confirmation?: boolean; active_count?: number }
-export async function closeSprint(sprintId: string, confirmStop = false): Promise<CloseResult> {
+export type CloseResult = { closed?: boolean }
+export async function closeSprint(sprintId: string): Promise<CloseResult> {
   const client = requireClient()
   const activeCount = client.snapshot().sessions.filter(item => item.sprint_id === sprintId && !item.ended_at).length
-  if (activeCount && !confirmStop) return { requires_confirmation: true, active_count: activeCount }
+  if (activeCount || client.snapshot().activities.some(item => item.status === 'in_progress' && !item.archived_at)) throw new Error('Ferma le attività In Progress prima di chiudere lo Sprint')
   await client.enqueue('sprint_close', { id: sprintId, at: new Date().toISOString() })
   return { closed: true }
 }

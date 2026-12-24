@@ -13,7 +13,7 @@ async function openBoard(page: Page, withSprint = true) {
     sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
     injectTimeConflict: false, timeResolution: null as Record<string, unknown> | null,
-    dropReplyAfterApply: false, injectSprintConflict: false }
+    dropReplyAfterApply: false, injectSprintConflict: false, transitionRequests: [] as Array<Record<string, unknown>> }
   await page.route('https://example.supabase.co/**', async route => {
     const url = new URL(route.request().url())
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } })
@@ -74,6 +74,20 @@ async function openBoard(page: Page, withSprint = true) {
         if (input.p_data.resolution) state.resolutions += 1
       }
       if (input.p_kind === 'sprint_add') state.links.push({ sprint_id: input.p_data.sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
+      if (input.p_kind === 'subtask_reorder') (input.p_data.ids as string[]).forEach((id, index) => {
+        const child = state.activities.find(item => item.id === id)
+        if (child) Object.assign(child, { subtask_rank: (index + 1) * 1024 })
+      })
+      if (input.p_kind === 'transition') {
+        state.transitionRequests.push(input)
+        if (input.p_data.include_sprint_id && !state.links.some(link => link.sprint_id === input.p_data.include_sprint_id && link.activity_id === input.p_data.activity_id))
+          state.links.push({ sprint_id: input.p_data.include_sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
+        const target = state.activities.find(item => item.id === input.p_data.activity_id)
+        if (target) target.status = input.p_data.status
+        if (input.p_data.status === 'in_progress') state.sessions.push({ id: input.p_data.new_session_id, owner_id: userId,
+          activity_id: input.p_data.activity_id, sprint_id: input.p_data.include_sprint_id ?? state.links.find(link => link.activity_id === input.p_data.activity_id)?.sprint_id ?? null,
+          started_at: input.p_data.at, ended_at: null })
+      }
       state.receipts.add(input.p_operation_id)
       if (state.dropReplyAfterApply) { state.dropReplyAfterApply = false; return route.abort('failed') }
       return json({ status: 'applied' })
@@ -97,6 +111,90 @@ test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async (
   await expect(page.getByText('Story pianificata')).toBeVisible()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await expect(page.getByRole('heading', { name: 'Le tue attività' })).toBeVisible()
+})
+
+test('Daily Focus manuale propone una sola attività dello Sprint e avvia solo dopo conferma', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'short-task', title: 'Task breve', type: 'task', priority: 'medium',
+    estimate_points: null, estimate_minutes: 30, rank: 2048 })
+  state.links.push({ sprint_id: 's', activity_id: 'short-task', owner_id: userId, added_at: '', closed_snapshot: null })
+  await page.reload()
+  await page.getByLabel('Tempo disponibile').fill('45 minuti')
+  await page.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(page.locator('.focus-proposal').getByRole('heading', { name: 'Task breve' })).toBeVisible()
+  expect(state.transitionRequests).toHaveLength(0)
+  await page.getByRole('button', { name: 'Inizia attività' }).click()
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'short-task', status: 'in_progress' })
+  expect(state.sessions.filter(session => !session.ended_at)).toHaveLength(1)
+})
+
+test('Daily Focus richiede conferma per inclusione atomica di un Task fuori Sprint', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'outside-task', title: 'Task fuori Sprint', type: 'task', priority: 'high',
+    estimate_points: null, estimate_minutes: 30, rank: 2048 })
+  await page.reload()
+  await page.getByLabel('Tempo disponibile').fill('45 minuti')
+  await page.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(page.locator('.focus-proposal')).toContainText('Product Backlog')
+  page.once('dialog', async dialog => { expect(dialog.message()).toContain('Includere'); await dialog.dismiss() })
+  await page.getByRole('button', { name: 'Inizia attività' }).click()
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.links.some(link => link.activity_id === 'outside-task')).toBe(false)
+  page.once('dialog', async dialog => { expect(dialog.message()).toContain('Includere'); await dialog.accept() })
+  await page.getByRole('button', { name: 'Inizia attività' }).click()
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'outside-task', include_sprint_id: 's', status: 'in_progress' })
+  expect(state.links.filter(link => link.activity_id === 'outside-task')).toHaveLength(1)
+})
+
+test('Daily Focus offline accoda l’avvio e converge alla riconnessione', async ({ page, context }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'offline-task', title: 'Task offline', type: 'task', priority: 'high',
+    estimate_points: null, estimate_minutes: 30, rank: 2048 })
+  state.links.push({ sprint_id: 's', activity_id: 'offline-task', owner_id: userId, added_at: '', closed_snapshot: null })
+  await page.reload()
+  await expect(page.getByText('Task offline')).toBeVisible()
+  await expect(page.locator('.sync-indicator')).toContainText('Online')
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByLabel('Tempo disponibile').fill('45 minuti')
+  await page.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(page.locator('.focus-proposal')).toContainText('Task offline')
+  await page.getByRole('button', { name: 'Inizia attività' }).click()
+  await expect(page.getByText('Avvio provvisorio registrato offline')).toBeVisible()
+  expect(state.transitionRequests).toHaveLength(0)
+  await context.setOffline(false)
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.sessions.filter(session => !session.ended_at)).toHaveLength(1)
+})
+
+test('filtro e gerarchia Subtask restano utilizzabili su viewport Android', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await openBoard(page)
+  state.activities.push(Object.assign({ ...activity, id: 'child-a', title: 'Primo figlio', type: 'subtask', parent_id: 'a',
+    priority: 'low', estimate_points: null, estimate_minutes: 30 }, { subtask_rank: 1024 }))
+  state.activities.push(Object.assign({ ...activity, id: 'child-b', title: 'Secondo figlio', type: 'subtask', parent_id: 'a',
+    priority: 'highest', estimate_points: null, estimate_minutes: 45 }, { subtask_rank: 2048 }))
+  state.activities.push({ ...activity, id: 'task-independent', title: 'Task indipendente', type: 'task',
+    priority: 'high', estimate_points: null, estimate_minutes: 60 })
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await expect(page.getByText('Primo figlio')).toHaveCount(0)
+  await page.getByRole('button', { name: /Espandi Story pianificata/ }).click()
+  await expect(page.locator('.subtask-list .card')).toHaveCount(2)
+  await page.locator('.subtask-list').getByRole('button', { name: 'Sposta giù Primo figlio' }).click()
+  await expect.poll(() => Number((state.activities.find(item => item.id === 'child-b') as typeof activity & { subtask_rank?: number })?.subtask_rank)).toBe(1024)
+  await page.getByLabel('Filtro attività').selectOption('task')
+  await expect(page.getByRole('heading', { name: 'Task indipendente' })).toBeVisible()
+  await expect(page.getByText('Primo figlio')).toHaveCount(0)
+  await page.getByLabel('Filtro attività').selectOption('story')
+  await expect(page.getByText('Secondo figlio')).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Task indipendente' })).toHaveCount(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
 test('Kanban in sezioni verticali su viewport Android', async ({ page }) => {
@@ -157,7 +255,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('1 in attesa')
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.1')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.2')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()

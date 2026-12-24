@@ -12,6 +12,7 @@ export type Activity = {
   created_at: string; updated_at: string; archived_at: string | null; legacy_wip: boolean;
   status_changed_at?: string | null;
   sync_version?: number
+  subtask_rank?: number | null
 }
 export type ActivityInput = Pick<Activity, 'title' | 'description' | 'type' | 'parent_id' | 'priority' | 'status' | 'estimate_points' | 'estimate_minutes' | 'due_date'>
 
@@ -65,9 +66,23 @@ export function sortActivities(items: Activity[]): Activity[] {
 }
 
 export function movedIds(items: Activity[], selected: Activity, direction: -1 | 1): string[] | null {
-  const ids = sortActivities(items.filter(a => a.priority === selected.priority)).map(a => a.id)
+  const ids = sortActivities(items.filter(a => a.type !== 'subtask' && a.priority === selected.priority)).map(a => a.id)
   const index = ids.indexOf(selected.id)
   const target = index + direction
+  if (index < 0 || target < 0 || target >= ids.length) return null
+  ;[ids[index], ids[target]] = [ids[target], ids[index]]
+  return ids
+}
+
+export function orderedChildren(items: Activity[], parentId: string): Activity[] {
+  return items.filter(item => !item.archived_at && item.type === 'subtask' && item.parent_id === parentId)
+    .sort((a, b) => (a.subtask_rank ?? Number.MAX_SAFE_INTEGER) - (b.subtask_rank ?? Number.MAX_SAFE_INTEGER) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id))
+}
+
+export function movedChildIds(items: Activity[], selected: Activity, direction: -1 | 1): string[] | null {
+  if (selected.type !== 'subtask' || !selected.parent_id) return null
+  const ids = orderedChildren(items, selected.parent_id).map(item => item.id)
+  const index = ids.indexOf(selected.id), target = index + direction
   if (index < 0 || target < 0 || target >= ids.length) return null
   ;[ids[index], ids[target]] = [ids[target], ids[index]]
   return ids

@@ -93,8 +93,9 @@ function ConflictCard({ op, client, report }: { op: SyncOperation; client: Offli
       <p>Le sessioni originali non sono ancora disponibili per una riconciliazione sicura. La modifica resta in attesa; ricarica online per aggiornare i dati.</p>
     </> : <>
       <p>Locale: {show(op.data)}. Remoto: {show(op.conflict?.remote)}. Motivo: {show(op.conflict?.reason)}.</p>
+      {op.kind === 'transition' && <p>Un nuovo tentativo userà lo Sprint attivo {client.confirmedSnapshot().sprints.find(item => item.lifecycle_state === 'active')?.goal || client.confirmedSnapshot().sprints.find(item => item.lifecycle_state === 'active')?.id || 'non disponibile'} e potrebbe includere l’attività. Attività remota In Progress: {client.confirmedSnapshot().activities.find(item => item.status === 'in_progress' && !item.legacy_wip)?.title || 'nessuna'}. Conferma soltanto dopo aver verificato stato, timer e orario originale.</p>}
       <div className="actions"><button disabled={busy} onClick={() => {
-        if (window.confirm('Riprova l’operazione locale sullo stato remoto aggiornato?')) void run(() => client.resolveGeneric(op.id, 'local'))
+        if (window.confirm(op.kind === 'transition' ? 'Riprova la transizione con lo Sprint e il WIP remoti mostrati? Il server verificherà nuovamente tempo e sessioni.' : 'Riprova l’operazione locale sullo stato remoto aggiornato?')) void run(() => client.resolveGeneric(op.id, 'local'))
       }}>Mantieni locale</button><button disabled={busy} onClick={() => {
         if (window.confirm('Conservare il valore remoto? La decisione sarà registrata.')) void run(() => client.resolveGeneric(op.id, 'remote'))
       }}>Mantieni remoto</button></div>

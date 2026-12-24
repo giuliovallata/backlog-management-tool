@@ -8,6 +8,7 @@ import { encodePcmWav } from './audio'
 import type { AssistantTurn, ChatLine, Proposal, ProposedAction, UsageStatus } from './contracts'
 import { validateNode } from '../strategy'
 import StrategyProposalCard from './StrategyProposalCard'
+import DailyFocus from '../DailyFocus'
 
 type Props = { open: boolean; onClose: () => void; ownerId: string; snapshot: Snapshot;
   syncStatus: SyncStatus; refresh: () => Promise<void>; onWorkingChange: (working: boolean) => void }
@@ -18,6 +19,7 @@ function fieldLabel(key: string): string { return ({ title:'Titolo',description:
 export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatus,refresh,onWorkingChange }: Props) {
   const [lines,setLines] = useState<ChatLine[]>([])
   const [input,setInput] = useState('')
+  const [focusRequest,setFocusRequest] = useState('')
   const [proposal,setProposal] = useState<Proposal|null>(null)
   const [draft,setDraft] = useState<Proposal|null>(null)
   const [selected,setSelected] = useState<boolean[]>([])
@@ -111,6 +113,12 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     event.preventDefault()
     const text=input.trim()
     if (!text || busy || offline) return
+    if (/\b(cosa (?:posso|devo) fare|prossima attivit[aà]|daily focus|su cosa (?:lavoro|lavorare))\b/i.test(text)) {
+      setFocusRequest(`${text} ${Date.now()}`)
+      setLines(previous => [...previous,{ role:'user' as const,text },{ role:'assistant' as const,text:'Indica o verifica la durata e consulta la proposta Daily Focus.' }].slice(-12))
+      setInput('')
+      return
+    }
     const controller=new AbortController(); request.current=controller
     setBusy(true); setError('')
     try {
@@ -203,8 +211,11 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
         if (!current) throw new Error('Attività non più disponibile')
         let result=await transitionActivity(current.id,action.status)
         if (result.requires_confirmation) {
-          if (!window.confirm(`“${result.current_title}” è In Progress. Fermarla, riportarla a To Do e avviare “${current.title}”?`)) return
-          result=await transitionActivity(current.id,action.status,true,result.current_id)
+          const capacity=current.type==='subtask' ? 'Il Subtask non aumenta ore o SP pianificati.' : current.type==='story' ? `Aggiunge ${current.estimate_points ?? 'SP non stimati'} SP pianificati.` : `Aggiunge ${current.estimate_minutes ?? 'durata non stimata'} minuti di Task indipendenti.`
+          const inclusion=result.requires_inclusion ? `Includere “${current.title}” nello Sprint “${result.sprint_title}” e cambiare stato? ${capacity} ` : ''
+          const switching=result.current_id ? `Fermare “${result.current_title}” e avviare “${current.title}”?` : ''
+          if (!window.confirm(inclusion+switching)) return
+          result=await transitionActivity(current.id,action.status,Boolean(result.current_id),result.current_id??null,Boolean(result.requires_inclusion),result.sprint_id??null)
         }
         if (!result.changed) setError('Lo stato era già aggiornato.')
         else setError('Stato salvato localmente; attendi la conferma remota.')
@@ -257,6 +268,7 @@ export default function AssistantPanel({ open,onClose,ownerId,snapshot,syncStatu
     {budgetBlocked && <p role="status">Assistente non disponibile: configurazione AI disattivata o budget mensile esaurito. Le funzioni manuali restano disponibili.</p>}
     {syncStatus.pending>0 && <p>Hai {syncStatus.pending} modifiche locali in attesa. Le risposte AI usano i dati confermati; controlla i conflitti prima di applicare una proposta.</p>}
     <div className="assistant-messages" aria-live="polite">{lines.map((line,index) => <p key={index} className={line.role}>{line.role==='user' ? 'Tu: ' : 'Assistente: '}{line.text}</p>)}{busy && <p>Elaborazione in corso…</p>}</div>
+    {focusRequest && <div className="assistant-focus"><DailyFocus key={focusRequest} snapshot={snapshot} offline={offline} refresh={refresh} request={focusRequest}/><button className="quiet" onClick={() => setFocusRequest('')}>Chiudi Daily Focus</button></div>}
     {draft && proposal && <section className="assistant-proposal" aria-label="Proposta AI"><h3>{proposalTitle(draft.action)}</h3>
       {stale && <p role="alert">I dati dell’attività sono cambiati. Chiedi una nuova proposta prima di confermare.</p>}
       {draft.action.kind==='create' && <><p>Tipo: {draft.action.root.type}; parentela: {draft.action.root.parent_id ?? 'nessuna'}.</p>

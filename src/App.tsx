@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { configured, deleteActivity, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, reorderActivities, saveActivity, supabase, transitionActivity } from './api'
+import { configured, deleteActivity, includeInProgress, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, reorderActivities, reorderSubtasks, saveActivity, supabase, transitionActivity } from './api'
 import type { SyncStatus } from './offline/client'
-import { formatHours, formatStoryPoints, movedIds, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
+import { formatHours, formatStoryPoints, movedChildIds, movedIds, orderedChildren, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
 import AssistantPanel from './assistant/AssistantPanel'
@@ -94,6 +94,8 @@ export default function App() {
   const [sessions, setSessions] = useState<TimeSession[]>([])
   const [strategy, setStrategy] = useState<StrategySnapshot>(emptyStrategy)
   const [view, setView] = useState<'product' | 'sprint' | 'strategy' | 'history'>('sprint')
+  const [backlogFilter, setBacklogFilter] = useState<'all' | 'story' | 'task'>('all')
+  const [expandedStories, setExpandedStories] = useState<string[]>([])
   const [legacyChoice, setLegacyChoice] = useState('')
   const [editor, setEditor] = useState<Activity | 'new' | null>(null)
   const [error, setError] = useState('')
@@ -196,10 +198,10 @@ export default function App() {
     finally { setBusyId(null) }
   }
   async function move(item: Activity, direction: -1 | 1) {
-    const ids = movedIds(items, item, direction)
+    const ids = item.type === 'subtask' ? movedChildIds(items, item, direction) : movedIds(items, item, direction)
     if (!ids) return
     setBusyId(item.id); setError('')
-    try { await reorderActivities(item.priority, ids); await refresh() }
+    try { if (item.type === 'subtask') await reorderSubtasks(item.parent_id as string, ids); else await reorderActivities(item.priority, ids); await refresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Riordinamento non riuscito') }
     finally { setBusyId(null) }
   }
@@ -209,17 +211,31 @@ export default function App() {
     try {
       let result = await transitionActivity(item.id, status)
       if (result.requires_confirmation) {
-        if (!window.confirm(`“${result.current_title}” è In Progress. Fermarla, riportarla a To Do e avviare “${item.title}”?`)) return false
-        result = await transitionActivity(item.id, status, true, result.current_id)
+        const capacity = item.type === 'subtask' ? 'Il Subtask non aggiunge ore o SP alla capacità pianificata.' : item.type === 'story' ? `Aggiunge ${item.estimate_points ?? 'SP non stimati'} SP pianificati.` : `Aggiunge ${item.estimate_minutes ?? 'durata non stimata'} minuti di Task indipendenti.`
+        const inclusion = result.requires_inclusion ? `Includere “${item.title}” nello Sprint “${result.sprint_title}” e cambiare stato? ${capacity} ` : ''
+        const switching = result.current_id ? `Fermare “${result.current_title}”, riportarla a To Do e avviare “${item.title}”?` : ''
+        if (!window.confirm(inclusion + switching)) return false
+        result = await transitionActivity(item.id, status, Boolean(result.current_id), result.current_id ?? null, Boolean(result.requires_inclusion), result.sprint_id ?? null)
       }
       if (result.changed) await refresh()
       return true
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Cambio stato non riuscito'); await refresh().catch(() => undefined); return false }
   }
   async function regularize() {
+    const active = sprints.find(sprint => sprint.lifecycle_state === 'active' || !sprint.lifecycle_state && !sprint.closed_at)
+    if (!active || legacyChoice && !legacy.some(item => item.id === legacyChoice) || legacy.some(item => !links.some(link => link.sprint_id === active?.id && link.activity_id === item.id))) {
+      setError('Crea o attiva uno Sprint e includi esplicitamente tutte le attività precedenti prima di regolarizzarle.'); setView('sprint'); return
+    }
     if (!window.confirm(legacyChoice ? 'Riprendere questa attività da ora e riportare le altre a To Do? Non verrà aggiunto tempo retroattivo.' : 'Riportare tutte le attività precedenti a To Do senza aggiungere tempo?')) return
     try { await regularizeLegacyWip(legacyChoice || null); await refresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Regolarizzazione non riuscita') }
+  }
+  async function includeCurrent(item: Activity) {
+    const active = sprints.find(sprint => sprint.lifecycle_state === 'active' || !sprint.lifecycle_state && !sprint.closed_at)
+    if (!active) { setError('Crea o attiva uno Sprint prima di includere l’attività In Progress.'); setView('sprint'); return }
+    if (!window.confirm(`Includere “${item.title}” nello Sprint attivo senza fermare il timer o cambiare lo stato? ${item.type === 'subtask' ? 'Il Subtask non aumenta ore o SP pianificati.' : 'La capacità pianificata potrebbe aumentare.'}`)) return
+    try { await includeInProgress(active.id, item.id); await refresh() }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Inclusione non riuscita') }
   }
   if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (oppure la chiave anon legacy). Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
@@ -227,16 +243,30 @@ export default function App() {
   const visible = items.filter(item => !item.archived_at)
   const stories = visible.filter(item => item.type === 'story')
   const legacy = visible.filter(item => item.legacy_wip)
+  const topLevel = visible.filter(item => item.type !== 'subtask' && (backlogFilter === 'all' || item.type === backlogFilter))
+  function backlogCard(item: Activity, index: number, siblings: Activity[]) {
+    const children = item.type === 'story' ? orderedChildren(items, item.id) : []
+    const expanded = expandedStories.includes(item.id)
+    return <article className="card" key={item.id}>
+      <div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div>
+        {item.type === 'story' ? <h3><button className="quiet story-toggle" aria-label={`${expanded ? 'Comprimi' : 'Espandi'} ${item.title}`} aria-expanded={expanded} onClick={() => setExpandedStories(previous => expanded ? previous.filter(id => id !== item.id) : [...previous, item.id])}>{expanded ? '▾' : '▸'} {item.title} · {children.length} Subtask</button></h3> : <h3>{item.title}</h3>}
+        {item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}
+        {expanded && children.length > 0 && <div className="subtask-list">{children.map((child, childIndex) => backlogCard(child, childIndex, children))}</div>}
+      </div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === siblings.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div>
+    </article>
+  }
   return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => setView('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
     {pwaAvailable && <div className="update-banner" role="status">Nuova versione disponibile. {pwaDismissed ? <button className="quiet" onClick={() => setPwaDismissed(false)}>Mostra aggiornamento</button> : <><button disabled={Boolean(editor) || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing'} onClick={() => void activatePwaUpdate().catch(cause => setError(cause instanceof Error ? cause.message : 'Aggiornamento non riuscito'))}>Aggiorna ora</button><button className="quiet" onClick={() => setPwaDismissed(true)}>Più tardi</button>{(editor || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing') && <span>Concludi l’attività in corso prima di aggiornare.</span>}</>}</div>}
     <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
     {offlineClient && <ConflictPanel client={offlineClient} report={setError}/>}
     {error && <div className="global-error error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></div>}
-    {legacy.length > 0 && <section className="legacy-banner"><h2>Regolarizza le attività In Progress precedenti</h2><p>Non esistono sessioni per il tempo precedente. Scegli una sola attività da riprendere da ora, oppure fermale tutte. Fino alla conferma non possono partire nuovi timer.</p><div className="legacy-actions"><select aria-label="Attività da riprendere" value={legacyChoice} onChange={event => setLegacyChoice(event.target.value)}><option value="">Ferma tutte, torna a To Do</option>{legacy.map(item => <option key={item.id} value={item.id}>Riprendi {item.title}</option>)}</select><button onClick={() => void regularize()}>Conferma regolarizzazione</button></div></section>}
+    {items.filter(item => item.status === 'in_progress' && !item.archived_at && !links.some(link => sprints.some(sprint => sprint.id === link.sprint_id && (sprint.lifecycle_state === 'active' || !sprint.lifecycle_state && !sprint.closed_at)) && link.activity_id === item.id)).map(item => <section key={item.id} className="legacy-banner"><h2>Attività In Progress fuori Sprint: {item.title}</h2><p>Regolarizza esplicitamente l’appartenenza allo Sprint. I tempi già registrati restano invariati.</p><button onClick={() => void includeCurrent(item)}>Includi nello Sprint attivo</button></section>)}
+    {legacy.length > 0 && <section className="legacy-banner"><h2>Regolarizza le attività In Progress precedenti</h2><p>Non esistono sessioni per il tempo precedente. Includi prima tutte le attività nello Sprint attivo, poi scegli una sola attività da riprendere da ora oppure fermale tutte. Fino alla conferma non possono partire nuovi timer.</p><div className="legacy-actions"><select aria-label="Attività da riprendere" value={legacyChoice} onChange={event => setLegacyChoice(event.target.value)}><option value="">Ferma tutte, torna a To Do</option>{legacy.map(item => <option key={item.id} value={item.id}>Riprendi {item.title}</option>)}</select><button onClick={() => void regularize()}>Conferma regolarizzazione</button></div></section>}
     {view === 'product' ? <main className="content"><div className="heading"><div><p className="eyebrow">PRODUCT BACKLOG</p><h1>Le tue attività</h1><p>Organizza il lavoro per priorità e apri le schede per modificarlo.</p></div><button onClick={() => setEditor('new')}>+ Nuova attività</button></div>
-      {visible.length === 0 && <div className="empty"><h2>Il backlog è vuoto</h2><p>Crea una User Story o un Task per iniziare.</p></div>}
-      {priorities.map(priority => { const group = visible.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => <article className="card" key={item.id}><div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div><h3>{item.title}</h3>{item.parent_id && <p>↳ {stories.find(story => story.id === item.parent_id)?.title ?? 'User Story'}</p>}{item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}</div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === group.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div></article>)}</div></section> })}
-    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor}/>}
+      <label>Filtro attività<select value={backlogFilter} onChange={event => setBacklogFilter(event.target.value as 'all' | 'story' | 'task')}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task</option></select></label>
+      {topLevel.length === 0 && <div className="empty"><h2>{visible.length ? 'Nessuna attività per questo filtro' : 'Il backlog è vuoto'}</h2><p>{visible.length ? <button className="quiet" onClick={() => setBacklogFilter('all')}>Mostra tutte</button> : 'Crea una User Story o un Task per iniziare.'}</p></div>}
+      {priorities.map(priority => { const group = topLevel.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => backlogCard(item, index, group))}</div></section> })}
+    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor} syncStatus={syncStatus}/>}
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
