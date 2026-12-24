@@ -49,7 +49,7 @@ describe('Daily Focus deterministico', () => {
   it('chiede durata indicativa per Story senza figli e per stima esaurita', () => {
     const story = activity('story', { type: 'story', estimate_minutes: null, estimate_points: 5 })
     expect(selectDailyFocus(snapshot([story]), 45).question).toMatch(/singola sessione/)
-    expect(selectDailyFocus(snapshot([story]), 45, { activityId: story.id, minutes: 30 }).proposal).toMatchObject({ activityId: 'story', partial: true })
+    expect(selectDailyFocus(snapshot([story]), 45, new Map([[story.id, 30]])).proposal).toMatchObject({ activityId: 'story', partial: true })
     const exhausted = snapshot([activity('a', { estimate_minutes: 15 })], [], [
       { id: 'one', owner_id: owner, activity_id: 'a', sprint_id: null, started_at: '2026-01-01T10:00:00Z', ended_at: '2026-01-01T10:30:00Z' }
     ])
@@ -62,10 +62,10 @@ describe('Daily Focus deterministico', () => {
     const data = snapshot([first, second, third], ['first', 'second', 'third'])
     const before = JSON.stringify(data)
     expect(selectDailyFocus(data, 45)).toMatchObject({ proposal: null, requestedActivityId: 'first' })
-    const forFirst = { activityId: 'first', minutes: 30 }
+    const forFirst = new Map([['first', 30]])
     expect(selectDailyFocus(data, 45, forFirst).proposal).toMatchObject({ activityId: 'first', durationMinutes: 30 })
     expect(selectDailyFocus(data, 45, forFirst, new Set(['first']))).toMatchObject({ proposal: null, requestedActivityId: 'second' })
-    const forSecond = { activityId: 'second', minutes: 20 }
+    const forSecond = new Map([['second', 20]])
     expect(selectDailyFocus(data, 45, forSecond, new Set(['first'])).proposal).toMatchObject({ activityId: 'second', durationMinutes: 20 })
     expect(selectDailyFocus(data, 45, forSecond, new Set(['first', 'second']))).toMatchObject({ proposal: null, requestedActivityId: 'third' })
     expect(JSON.stringify(data)).toBe(before)
@@ -75,16 +75,31 @@ describe('Daily Focus deterministico', () => {
   it('chiede la durata anche quando la Story senza Subtask è già In Progress', () => {
     const data = snapshot([activity('current', { type: 'story', status: 'in_progress', estimate_points: 5, estimate_minutes: null }),
       activity('other', { type: 'story', estimate_points: 3, estimate_minutes: null })], ['current'])
-    expect(selectDailyFocus(data, 45, { activityId: 'other', minutes: 30 })).toMatchObject({ proposal: null, requestedActivityId: 'current' })
-    expect(selectDailyFocus(data, 45, { activityId: 'current', minutes: 20 }).proposal).toMatchObject({ activityId: 'current', durationMinutes: 20 })
+    expect(selectDailyFocus(data, 45, new Map([['other', 30]]))).toMatchObject({ proposal: null, requestedActivityId: 'current' })
+    expect(selectDailyFocus(data, 45, new Map([['current', 20]])).proposal).toMatchObject({ activityId: 'current', durationMinutes: 20 })
     expect(data.activities[0]).toMatchObject({ estimate_points: 5, estimate_minutes: null, status: 'in_progress' })
+  })
+  it('conserva più durate nella ricerca, trova il Task compatibile e poi propone lavoro parziale', () => {
+    const first = activity('first', { type: 'story', priority: 'highest', estimate_points: 5, estimate_minutes: null, rank: 1024 })
+    const second = activity('second', { type: 'story', priority: 'highest', estimate_points: 8, estimate_minutes: null, rank: 2048 })
+    const task = activity('task', { priority: 'high', estimate_minutes: 50, rank: 3072 })
+    const data = snapshot([first, second, task], ['first', 'second', 'task'])
+    expect(selectDailyFocus(data, 50).requestedActivityId).toBe('first')
+    const durations = new Map([['first', 80]])
+    expect(selectDailyFocus(data, 50, durations).requestedActivityId).toBe('second')
+    durations.set('second', 90)
+    expect(selectDailyFocus(data, 50, durations).proposal).toMatchObject({ activityId: 'task', partial: false, durationMinutes: 50 })
+    expect(selectDailyFocus(data, 50, durations, new Set(['task'])).proposal).toMatchObject({ activityId: 'first', partial: true })
+    expect(selectDailyFocus(data, 50, durations, new Set(['task', 'first'])).proposal).toMatchObject({ activityId: 'second', partial: true })
+    expect(selectDailyFocus(data, 50, durations, new Set(['task', 'first', 'second'])).message).toMatch(/Nessuna attività/)
+    expect(selectDailyFocus(data, 30).requestedActivityId).toBe('first')
   })
   it('propone un solo Subtask della Story e rispetta l’ordine interno', () => {
     const story = activity('story', { type: 'story', priority: 'highest', estimate_minutes: null, estimate_points: 5 })
     const first = activity('first', { type: 'subtask', parent_id: story.id, priority: 'low', subtask_rank: 1024, estimate_minutes: 30 })
     const second = activity('second', { type: 'subtask', parent_id: story.id, priority: 'high', subtask_rank: 2048, estimate_minutes: 40 })
     expect(selectDailyFocus(snapshot([story, second, first]), 45).proposal?.activityId).toBe('first')
-    expect(selectDailyFocus(snapshot([story, first, second]), 45, null, new Set(['first'])).proposal?.activityId).toBe('second')
+    expect(selectDailyFocus(snapshot([story, first, second]), 45, new Map(), new Set(['first'])).proposal?.activityId).toBe('second')
   })
   it('usa una sessione parziale dello Sprint e restituisce uno stato vuoto comprensibile', () => {
     const data = snapshot([activity('a', { estimate_minutes: 90 }), activity('b', { estimate_minutes: 15 })], ['a'])

@@ -26,6 +26,19 @@ describe('proiezione locale offline', () => {
     expect(snapshot.activities[1].parent_id).toBe('local-story')
     expect(createStory.id).not.toBe(createSubtask.id)
   })
+  it('conserva stime al minuto offline e richiede stima/Story per la pianificazione manuale', () => {
+    let data: Snapshot = { activities: [story, { ...task, id: 'fifty', estimate_minutes: 50 },
+      { ...task, id: 'eighty', estimate_minutes: 80 }, { ...task, id: 'missing', estimate_minutes: null },
+      { ...task, id: 'child', type: 'subtask', parent_id: story.id, estimate_minutes: 75 }],
+      sprints: [{ id: 's', owner_id: owner, starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null,
+        capacity_minutes: 120, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', lifecycle_state: 'active' }],
+      links: [], sessions: [] }
+    expect(() => applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: 'missing' }))).toThrow('Stima necessaria')
+    expect(() => applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: 'child' }))).toThrow('User Story')
+    for (const id of ['a', 'fifty', 'eighty', 'child']) data = applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: id }))
+    expect(data.activities.filter(item => ['fifty', 'eighty', 'child'].includes(item.id)).map(item => item.estimate_minutes)).toEqual([50, 80, 75])
+    expect(data.links.map(link => link.activity_id)).toEqual(['a', 'fifty', 'eighty', 'child'])
+  })
 
   it('applica WIP 1, sessioni e chiusura Sprint con timestamp registrati', () => {
     let snapshot: Snapshot = { activities: [story, task], sprints: [{ id: 's', owner_id: owner,

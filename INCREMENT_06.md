@@ -4,10 +4,12 @@
 Consentire di identificare rapidamente la prossima attività da svolgere, sulla base delle priorità e del tempo disponibile, riducendo le operazioni manuali di gestione del backlog.
 
 ## Baseline e perimetro
-Incrementi 1–5 rilasciati in produzione e approvati dal Product Owner; baseline applicativa 0.1.1. US07 e i miglioramenti ENH-001–004 sono autorizzati per questo incremento. Partire dal branch increment-06 derivato da main. PR draft verso main; nessun merge, modifica di produzione o applicazione remota di migrazioni durante lo sviluppo. Preservare tutti i flussi esistenti, in particolare strategia/OKR, budget (Preview 1 USD/mese, produzione 4 USD/mese), RLS/allowlist, WIP globale 1, timer, storico, coda e conflitti offline. Non introdurre progetti/categorie, planning AI basato sulla capacità/velocity, review/carryover, retrospettiva, ricorrenze, notifiche nuove, analytics o nuovi servizi a pagamento.
+Incrementi 1–5 rilasciati in produzione e approvati dal Product Owner; baseline applicativa 0.1.1. US07, ENH-001–004 e, a seguito della validazione in Preview, ENH-007–009 (Issue #14–16) e BUG-008 (Issue #17) sono autorizzati per questo incremento. Partire dal branch increment-06 derivato da main. PR draft verso main; nessun merge, modifica di produzione o applicazione remota di migrazioni durante lo sviluppo. Preservare tutti i flussi esistenti, in particolare strategia/OKR, budget (Preview 1 USD/mese, produzione 4 USD/mese), RLS/allowlist, WIP globale 1, timer, storico, coda e conflitti offline. Non introdurre progetti/categorie, planning AI basato sulla capacità/velocity, review/carryover, retrospettiva, ricorrenze, notifiche nuove, analytics o nuovi servizi a pagamento.
 
 ## Development Backlog
 US07.1 (Highest), US07.2–07.5 (High), ENH-001 (Highest), ENH-002–004 (High). TECH06.1–06.3 trasversali e necessari per la DoD. Dipendenze: vincoli atomici e offline per ENH-001, presentazione gerarchica e ordinamento per ENH-002/003, motore Daily Focus e integrazione con assistente, verifiche. Stime da definire dal team di sviluppo dopo analisi tecnica.
+
+Estensione approvata dopo la validazione: BUG-008 (Highest), ENH-007–009 (High). La stima resta obbligatoria per la pianificazione manuale di Sprint. L'inclusione confermata durante una transizione di stato segue ENH-001 e può includere attività senza stima; i due percorsi non vanno confusi.
 
 ### US07.1 — Daily Focus: selezionare una sola prossima attività
 Come utente voglio dichiarare il tempo disponibile e ricevere una sola proposta eseguibile senza dover consultare il backlog.
@@ -67,6 +69,29 @@ Come utente voglio dichiarare il tempo disponibile e ricevere una sola proposta 
 - AC1 Posizionare Attività collegate subito sotto il campo Objective padre nella scheda KR, prima dei campi di misurazione.
 - AC2 Mantenere selezione, Collega/Rimuovi, link multipli, storico, restrizioni di archiviazione e calcolo automatico. Se il KR non è ancora salvato, indicare disponibilità dei link dopo salvataggio.
 - AC3 Layout scorrevole, coerente desktop e Android; nessuna modifica alle regole strategiche e di sincronizzazione.
+
+### ENH-007 — Stima Task/Subtask in ore e minuti (Issue #14)
+- Editor con ore e minuti interi chiari, stima facoltativa alla creazione, positiva se presente, senza arrotondamento ai quarti d'ora. Casi 50, 80 e 75 minuti; rifiutare input non valido.
+- Salvare, riaprire, modificare, sincronizzare e mostrare i minuti esatti nel Product Backlog, scheda, Sprint, Daily Focus e assistente. Conservare `estimate_minutes` e i dati esistenti senza migrazione per il solo formato.
+- L'assistente accetta durate esplicite in minuti/ore e non inventa stime; la proposta resta modificabile e richiede conferma. Validazione coerente UI, API, server e offline. Story Point e capacità Sprint non cambiano.
+- Pianificazione manuale richiede stima secondo US03.3; l'inclusione tramite cambio stato ENH-001 mantiene l'eccezione senza inventare stime. Test su desktop, Android, reload e offline.
+
+### ENH-008 — Selezione avanzata per lo Sprint (Issue #15)
+- Sostituire il select di aggiunta con lista responsive ricercabile: titolo, tipo, priorità, stato, stima, relazione Story/Subtask, ordinamento ENH-002/003. Story espandibili con figli; Task indipendenti distinti.
+- Mostrare descrizione e Acceptance Criteria presenti, senza duplicarli o inventarli. Selezione multipla esplicita, anche al tocco, con riepilogo di attività, SP, minuti dei Task indipendenti e impatto capacità senza doppio conteggio dei Subtask.
+- Segnalare le stime mancanti e aprire la scheda. Escludere archiviati/già presenti e rispettare In Progress; Story e Subtask possono essere scelti nella stessa operazione, con Story pianificata prima del figlio. Nessuna aggiunta manuale senza stima.
+- Conferma prima di accodare; segnalare superamento capacità. Annullamento senza scritture. Le aggiunte multiple possono usare la coda idempotente esistente in ordine: mostrare esiti locali per attività e conflitti remoti per ID, interrompere al primo errore locale, mantenere selezionati solo i non riusciti e non ripetere i successi al retry. Nessun esito parziale silenzioso. RLS e sincronizzazione invariati.
+
+### ENH-009 — Appartenenza allo Sprint dalla scheda (Issue #16)
+- Per attività salvata mostrare appartenenza allo Sprint attivo e azioni Aggiungi/Rimuovi, con stato chiaro senza Sprint attivo, per attività nuova o archiviata.
+- Usare le regole della pianificazione manuale, inclusi stima, Story/Subtask, capacità, duplicati e conferme; mostrare il dato mancante. La sola appartenenza non cambia stato, priorità, stima, timer, link OKR o storico. Rimozione In Progress bloccata e Story con Subtask pianificati protetta.
+- Conservare il percorso ENH-001 per il cambio stato fuori Sprint, senza stima obbligatoria e senza inclusione implicita della Story padre. Desktop, Android e offline usano coda idempotente, conflitti e feedback visibile.
+
+### BUG-008 — Durate indicative nell'intera ricerca Daily Focus (Issue #17)
+- Conservare più durate indicative per ID attività solo nella ricerca corrente; nessun valore trasferito ad altri candidati, nessuna modifica a stime, SP o capacità.
+- Con due Story Highest senza Subtask dichiarate entrambe oltre lo slot di 50 minuti e un Task Sprint compatibile, proporre il Task dopo due domande, senza ripeterle. Rispettare precedenza, priorità e tie-break.
+- Le alternative escludono solo candidati rifiutati, conservano le altre durate e chiedono dati nuovi solo per candidati ignoti. Se non c'è compatibilità, proporre lavoro parziale secondo perimetro/priorità; se non resta nulla, messaggio chiaro. Cambiamento dello slot, nuova ricerca o dati rilevanti cambiati azzerano durate e scarti.
+- Motore condiviso online/offline/assistente, senza scritture o chiamate AI aggiuntive per ranking, conferma/WIP/timer/sync invariati. Regressione unitaria ed E2E online/offline.
 
 ### TECH06.1 — Persistenza, sicurezza e integrità
 - Migrazioni additive versionate successive alla 00009, solo se necessarie, mai riscrivere migrazioni già applicate; upgrade su dati esistenti e database vuoto. RLS/allowlist, ownership, privilegi minimi e protezione RPC, transazioni, invarianti WIP/Sprint/sessioni, versioni, audit e idempotenza. Test diretti di accesso anon/authenticated, account non autorizzato, isolamento tra owner e concorrenza.

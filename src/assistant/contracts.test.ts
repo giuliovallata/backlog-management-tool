@@ -65,6 +65,18 @@ describe('contratti assistente', () => {
     expect(() => parseAssistantTurn({ kind:'proposal',operation:{kind:'archive',activity_id:snapshot.activities[0].id} },snapshot,'Archivia la story')).toThrow()
     expect(() => parseAssistantTurn({ kind:'proposal',operation:{kind:'status',activity_id:snapshot.activities[0].id,status:'done'} },snapshot,'Cosa sto facendo?')).toThrow()
   })
+  it('accetta minuti e ore esplicitamente dichiarati senza inventare stime', () => {
+    for (const [spoken, proposed, minutes] of [['50 minuti', '50', 50], ['1 ora e 20 minuti', '1 h 20 min', 80], ['1,25 ore', '1,25', 75]] as const) {
+      const turn=parseAssistantTurn({ kind:'proposal',operation:{ kind:'create',root:{ type:'task',title:'Verifica',estimate:proposed },children:[] } },snapshot,
+        `Crea un Task Verifica da ${spoken}`)
+      expect(turn.kind).toBe('proposal')
+      if (turn.kind==='proposal' && turn.proposal.action.kind==='create') expect(turn.proposal.action.root.estimate_minutes).toBe(minutes)
+    }
+    expect(() => parseAssistantTurn({ kind:'proposal',operation:{ kind:'create',root:{ type:'task',title:'Verifica',estimate:'50 min' },children:[] } },snapshot,
+      'Crea un Task Verifica da 20 minuti')).toThrow('dichiarata')
+    expect(() => parseAssistantTurn({ kind:'proposal',operation:{ kind:'create',root:{ type:'task',title:'Verifica',estimate:'1' },children:[] } },snapshot,
+      'Crea un Task Verifica da 1 ora e 20 minuti')).toThrow('dichiarata')
+  })
   it('calcola risposte da dati autorizzati, non dal testo del modello', () => {
     const turn=parseAssistantTurn({ kind:'query',topic:'current',text:'Sono In Progress su un lavoro inventato' },snapshot,'Cosa è in corso?')
     expect(turn).toEqual({ kind:'answer',text:'In Progress: Accesso utente.' })

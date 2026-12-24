@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { activateDraft, addSprintActivity, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
-import { formatHours, priorities, priorityLabels, sortActivities, statusLabels, type Activity, type Status } from './domain'
+import { activateDraft, closeSprint, createSprint, removeSprintActivity, updateSprint } from './api'
+import { formatEstimateMinutes, formatHours, priorities, priorityLabels, statusLabels, type Activity, type Status } from './domain'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
 import DailyFocus from './DailyFocus'
+import PlanningPicker from './PlanningPicker'
 import type { SyncStatus } from './offline/client'
 
 function localDate(date: Date): string {
@@ -63,7 +64,6 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
 }) {
   const [editing, setEditing] = useState(false)
   const [chosenHistory, setChosenHistory] = useState('')
-  const [candidate, setCandidate] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(0)
   useEffect(() => {
@@ -85,22 +85,8 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const sprint = view === 'sprint' ? active : closed.find(item => item.id === chosenHistory) ?? closed[0]
   const entries = sprint ? entriesForSprint(sprint, links, activities) : []
   const metrics = sprint ? sprintMetrics(sprint, entries, sessions, now) : null
-  const entryIds = new Set(entries.map(entry => entry.id))
-  const candidates = activities.filter(activity => !activity.archived_at && !entryIds.has(activity.id) && activity.status !== 'in_progress')
   const shownSessions = sprint?.closed_at ? sessions.filter(session => session.sprint_id === sprint.id) : sessions
   const capacityWarning = metrics && (metrics.planned_sp > metrics.capacity_sp || metrics.independent_task_estimate_minutes > metrics.capacity_minutes)
-  async function add() {
-    if (!active || !candidate) return
-    const activity = candidates.find(item => item.id === candidate)
-    if (!activity) return
-    const overHours = activity.type === 'task' && (metrics?.independent_task_estimate_minutes ?? 0) + (activity.estimate_minutes ?? 0) > active.capacity_minutes
-    const overSp = activity.type === 'story' && (metrics?.planned_sp ?? 0) + (activity.estimate_points ?? 0) > active.capacity_sp
-    if ((overHours || overSp) && !window.confirm('Questa aggiunta supera la capacità dichiarata. Continuare?')) return
-    setBusy(true)
-    try { await addSprintActivity(active.id, candidate); await refresh(); setCandidate('') }
-    catch (cause) { report(cause instanceof Error ? cause.message : 'Aggiunta non riuscita') }
-    finally { setBusy(false) }
-  }
   async function remove(entry: SprintEntry) {
     if (entry.status === 'in_progress') { report('Cambia prima lo stato dell’attività In Progress per rimuoverla.'); return }
     if (!active || !window.confirm(`Rimuovere “${entry.title}” dallo Sprint? L'attività resta nel Product Backlog.`)) return
@@ -126,12 +112,12 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     {view === 'sprint' && <DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh}/>}
     {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
     {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
-    {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatHours(metrics.independent_task_estimate_minutes)} h</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
+    {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatEstimateMinutes(metrics.independent_task_estimate_minutes)}</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
     {capacityWarning && <p className="warning" role="status">La pianificazione supera la capacità dichiarata.</p>}
-    {!sprint.closed_at && <section className="planning"><h2>Aggiungi dal Product Backlog</h2><p>Story e Subtask si selezionano separatamente. I Subtask richiedono la Story nello Sprint e non aumentano la capacità pianificata.</p><div className="form-grid"><select aria-label="Attività da aggiungere" value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">Seleziona un'attività</option>{sortActivities(candidates).map(activity => <option key={activity.id} value={activity.id} disabled={activity.type === 'subtask' && !entryIds.has(activity.parent_id ?? '')}>{activity.title} · {activity.type}</option>)}</select><button disabled={!candidate || busy} onClick={() => void add()}>Aggiungi</button></div></section>}
+    {!sprint.closed_at && active && metrics && <PlanningPicker sprint={active} activities={activities} links={links} metrics={metrics} refresh={refresh} report={report} openActivity={openActivity}/>}
     <section className="kanban" aria-label="Kanban dello Sprint">{(['todo','in_progress','blocked','done'] as Status[]).map(status => <div className="kanban-column" key={status}><h2>{statusLabels[status]} <small>{entries.filter(entry => entry.status === status).length}</small></h2>{entries.filter(entry => entry.status === status).sort((a,b) => priorities.indexOf(a.priority) - priorities.indexOf(b.priority) || a.rank-b.rank || a.id.localeCompare(b.id)).map(entry => {
       const activity = activities.find(item => item.id === entry.id)
-      return <article className="kanban-card" key={entry.id}><div className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span></div><h3>{entry.title}</h3>{entry.parent_id && <p>↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</p>}
+      return <article className="kanban-card" key={entry.id}><div className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span><span>{entry.type === 'story' ? entry.estimate_points === null ? 'SP mancanti' : `${entry.estimate_points} SP` : entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</span></div><h3>{entry.title}</h3>{entry.parent_id && <p>↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</p>}
         <ActivitySessions entry={entry} sessions={shownSessions} activities={activities} now={now} closed={Boolean(sprint.closed_at)}/>
         {!sprint.closed_at && activity && <div className="kanban-actions"><select aria-label={`Stato ${entry.title}`} value={entry.status} onChange={event => void changeStatus(activity, event.target.value as Status)}>{Object.entries(statusLabels).map(([key,label]) => <option key={key} value={key}>{label}</option>)}</select><button className="quiet" onClick={() => openActivity(activity)}>Apri</button><button className="quiet danger" onClick={() => void remove(entry)} disabled={busy}>Rimuovi</button></div>}</article>
     })}</div>)}</section>{draftList}

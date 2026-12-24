@@ -8,7 +8,7 @@ export type FocusProposal = {
   partial: boolean; reason: string; fingerprint: string
 }
 export type FocusResult = { proposal: FocusProposal | null; question: string | null; message: string | null; requestedActivityId?: string }
-export type IndicativeDuration = { activityId: string; minutes: number }
+export type IndicativeDurations = ReadonlyMap<string, number>
 
 export function parseFocusDuration(raw: string): number | null {
   const text = raw.trim().toLocaleLowerCase('it-IT').replace(',', '.')
@@ -45,10 +45,10 @@ function signature(snapshot: Snapshot): string {
 
 export function focusFingerprint(snapshot: Snapshot): string { return signature(snapshot) }
 
-export function selectDailyFocus(snapshot: Snapshot, slotMinutes: number, indicative: IndicativeDuration | null = null,
+export function selectDailyFocus(snapshot: Snapshot, slotMinutes: number, indicative: IndicativeDurations = new Map(),
   excluded: ReadonlySet<string> = new Set(), now = Date.now()): FocusResult {
   if (!Number.isSafeInteger(slotMinutes) || slotMinutes <= 0) return { proposal: null, question: 'Quanto tempo hai a disposizione? Indica minuti o ore, per esempio 45 minuti o 1 ora.', message: null }
-  if (indicative !== null && (!indicative.activityId || !Number.isSafeInteger(indicative.minutes) || indicative.minutes <= 0)) return { proposal: null, question: 'Indica una durata positiva per la singola sessione.', message: null }
+  if ([...indicative].some(([id, minutes]) => !id || !Number.isSafeInteger(minutes) || minutes <= 0)) return { proposal: null, question: 'Indica una durata positiva per la singola sessione.', message: null }
   const active = snapshot.sprints.find(item => sprintState(item) === 'active')
   const linked = new Set(snapshot.links.filter(item => item.sprint_id === active?.id).map(item => item.activity_id))
   const live = snapshot.activities.filter(item => !item.archived_at)
@@ -60,13 +60,13 @@ export function selectDailyFocus(snapshot: Snapshot, slotMinutes: number, indica
   const current = live.find(item => item.status === 'in_progress' && !excluded.has(item.id))
   if (current) {
     const storyWithoutChildren = current.type === 'story' && orderedChildren(live, current.id).length === 0
-    if (storyWithoutChildren && indicative?.activityId !== current.id) {
+    if (storyWithoutChildren && !indicative.has(current.id)) {
       return { proposal: null, question: `Per “${current.title}” il tempo residuo non è attendibile. Quanto vorresti dedicare a questa singola sessione?`, message: null, requestedActivityId: current.id }
     }
     const remaining = current.type === 'story' || current.estimate_minutes === null || hasUnresolvedOverlap(snapshot.sessions, current.id, now)
       ? null : Math.max(0, current.estimate_minutes - attributedSeconds(snapshot.sessions, current.id, now) / 60)
     const parent = current.parent_id ? live.find(item => item.id === current.parent_id) : undefined
-    const sessionDuration = storyWithoutChildren ? indicative?.minutes ?? null : null
+    const sessionDuration = storyWithoutChildren ? indicative.get(current.id) ?? null : null
     return { proposal: candidate(current, linked.has(current.id) ? 'Sprint' : 'Product Backlog', storyWithoutChildren || remaining !== null && remaining > slotMinutes,
       sessionDuration ?? (remaining && remaining > 0 ? Math.ceil(remaining) : null),
       `${linked.has(current.id) ? 'Continua l’attività già In Progress.' : 'Attività In Progress fuori Sprint: conferma la regolarizzazione nello Sprint prima di proseguire.'}${storyWithoutChildren ? ' Durata indicativa dichiarata per questa sessione; il residuo non è noto.' : remaining === null || remaining <= 0 ? ' Il residuo non è noto.' : remaining > slotMinutes ? ' Lo slot è più breve della stima residua.' : ''}`, parent), question: null, message: null }
@@ -89,7 +89,7 @@ export function selectDailyFocus(snapshot: Snapshot, slotMinutes: number, indica
     orderedChildren(live, story.id).map((child, index) => [child.id, index] as const)))
   const childRank = (option: typeof all[number]) => childOrder.get(option.item.id) ?? 0
   const duration = (option: typeof all[number]) => option.remaining !== null && option.remaining > 0
-    ? option.remaining : indicative?.activityId === option.item.id ? indicative.minutes : null
+    ? option.remaining : indicative.get(option.item.id) ?? null
   const compare = (a: typeof all[number], b: typeof all[number]) => priority(a) - priority(b) ||
     (a.parent?.id && a.parent.id === b.parent?.id ? childRank(a) - childRank(b) : 0) ||
     ((duration(b) ?? -Infinity) - (duration(a) ?? -Infinity)) || rank(a) - rank(b) || a.item.id.localeCompare(b.item.id)
@@ -108,7 +108,10 @@ export function selectDailyFocus(snapshot: Snapshot, slotMinutes: number, indica
         selected.parent ? `Subtask della Story “${selected.parent.title}”, secondo l’ordine dei figli.${uncertain ? ' La durata è indicativa per questa sessione.' : ''}` : uncertain ? 'Durata indicativa per questa sessione; il completamento non è prevedibile.' : 'Priorità e durata compatibili con lo slot.', selected.parent), question: null, message: null }
     }
   }
-  const scoped = all.filter(option => option.source === (all.some(item => item.source === 'Sprint') ? 'Sprint' : 'Product Backlog')).sort(compare)
+  const scoped = all.filter(option => option.source === (all.some(item => item.source === 'Sprint') ? 'Sprint' : 'Product Backlog'))
+    .sort((a, b) => priority(a) - priority(b) ||
+      (a.parent?.id && a.parent.id === b.parent?.id ? childRank(a) - childRank(b) : 0) ||
+      rank(a) - rank(b) || a.item.id.localeCompare(b.item.id))
   const selected = scoped[0]
   if (duration(selected) === null) return { proposal: null, question: `Per “${selected.item.title}” il tempo residuo non è attendibile. Quanto vorresti dedicare a questa singola sessione?`, message: null, requestedActivityId: selected.item.id }
   return { proposal: candidate(selected.item, selected.source, true,

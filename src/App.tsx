@@ -1,27 +1,30 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { configured, deleteActivity, includeInProgress, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, reorderActivities, reorderSubtasks, saveActivity, supabase, transitionActivity } from './api'
+import { addSprintActivity, configured, deleteActivity, includeInProgress, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, removeSprintActivity, reorderActivities, reorderSubtasks, saveActivity, supabase, transitionActivity } from './api'
 import type { SyncStatus } from './offline/client'
-import { formatHours, formatStoryPoints, movedChildIds, movedIds, orderedChildren, parseQuarterHours, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
+import { formatEstimateMinutes, formatStoryPoints, movedChildIds, movedIds, orderedChildren, parseHoursMinutes, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
 import AssistantPanel from './assistant/AssistantPanel'
 import StrategicPanel, { ActivityStrategyLinks } from './StrategicPanel'
 import { emptyStrategy, type StrategySnapshot } from './strategy'
+import { manualPlanningIssue, planningImpact } from './planning'
 import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
-import { formatDuration, sessionSeconds, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
+import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 import { version as appVersion } from '../package.json'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
 
-function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, onClose, onSaved, onStatusChange, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onOpenStrategy: () => void }) {
+function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onOpenStrategy: () => void }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
-  const [hours, setHours] = useState(formatHours(activity?.estimate_minutes ?? null))
+  const [estimateHours, setEstimateHours] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(Math.floor(activity.estimate_minutes / 60)))
+  const [estimateMinutePart, setEstimateMinutePart] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(activity.estimate_minutes % 60))
   const [hoursDirty, setHoursDirty] = useState(false)
   const [pointsText, setPointsText] = useState(formatStoryPoints(activity?.estimate_points ?? null))
   const [pointsDirty, setPointsDirty] = useState(false)
   const [error, setError] = useState('')
+  const [membershipMessage, setMembershipMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(0)
   useEffect(() => {
@@ -33,6 +36,14 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
     return () => { window.clearTimeout(first); window.clearInterval(timer) }
   }, [activity, sessions, allActivities])
   const ownSessions = activity ? sessions.filter(session => session.activity_id === activity.id) : []
+  const included = Boolean(activity && activeSprint && links.some(link => link.sprint_id === activeSprint.id && link.activity_id === activity.id))
+  async function changeMembership() {
+    if (!activity) return
+    setBusy(true); setError(''); setMembershipMessage('')
+    try { setMembershipMessage(await onMembershipChange(activity, included ? 'remove' : 'add')) }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Pianificazione non riuscita') }
+    finally { setBusy(false) }
+  }
   function patch(changes: Partial<ActivityInput>) { setForm(previous => ({ ...previous, ...changes })) }
   async function submit(event: FormEvent) {
     event.preventDefault()
@@ -40,7 +51,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
       ? { minutes: null, error: null }
       : activity && !hoursDirty && form.type === activity.type
         ? { minutes: form.estimate_minutes, error: null }
-        : parseQuarterHours(hours)
+        : parseHoursMinutes(estimateHours, estimateMinutePart)
     if (parsedHours.error) { setError(parsedHours.error); return }
     const parsedPoints = form.type !== 'story'
       ? { points: null, error: null }
@@ -64,7 +75,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
       <header className="sheet-header"><h2>{activity ? 'Modifica attività' : 'Nuova attività'}</h2><button className="quiet" type="button" onClick={onClose} aria-label="Chiudi">✕</button></header>
       <form onSubmit={submit} className="form">
         <label>Titolo *<input autoFocus maxLength={200} required value={form.title} onChange={event => patch({ title: event.target.value })}/></label>
-        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setHours(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
+        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setEstimateHours(''); setEstimateMinutePart(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
           {Object.entries(typeLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label>
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
         <label>Descrizione<textarea rows={5} value={form.description} onChange={event => patch({ description: event.target.value })}/></label>
@@ -72,12 +83,17 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
           ? <label>Stima (SP)<input type="text" inputMode="decimal" placeholder="Es. 5 o 5,5" value={pointsText} onChange={event => { setPointsText(event.target.value); setPointsDirty(true) }}/></label>
-          : <label>Stima (ore)<input type="text" inputMode="decimal" placeholder="Es. 1,25" value={hours} onChange={event => { setHours(event.target.value); setHoursDirty(true) }}/><small>Facoltativa, in incrementi di 0,25 ore</small></label>}
+          : <div className="estimate-fields"><label>Stima ore<input type="text" inputMode="numeric" placeholder="0" value={estimateHours} onChange={event => { setEstimateHours(event.target.value); setHoursDirty(true) }}/></label><label>Stima minuti<input type="text" inputMode="numeric" placeholder="50" value={estimateMinutePart} onChange={event => { setEstimateMinutePart(event.target.value); setHoursDirty(true) }}/></label><small>Facoltativa alla creazione; ore e minuti interi, senza arrotondamenti.</small></div>}
         <label>Scadenza<input type="date" value={form.due_date ?? ''} onChange={event => patch({ due_date: event.target.value || null })}/></label></div>
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
           <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
         </section>}
         {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} onOpen={onOpenStrategy}/>}
+        <section className="editor-membership"><h3>Sprint attivo</h3>
+          {!activity ? <p>Salva l’attività prima di pianificarla.</p> : activity.archived_at ? <p>Attività archiviata: appartenenza non modificabile.</p> : !activeSprint ? <p>Nessuno Sprint attivo. Creane o attivane uno prima di pianificare.</p> : <><p>{included ? 'Attività presente nello Sprint attivo.' : 'Attività fuori dallo Sprint attivo.'} L’azione usa la stima già salvata; salva prima eventuali modifiche.</p>
+            <button type="button" className="secondary" disabled={busy} onClick={() => void changeMembership()}>{included ? 'Rimuovi dallo Sprint' : 'Aggiungi allo Sprint'}</button></>}
+          {membershipMessage && <p role="status">{membershipMessage}</p>}
+        </section>
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
       </form>
@@ -237,6 +253,31 @@ export default function App() {
     try { await includeInProgress(active.id, item.id); await refresh() }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Inclusione non riuscita') }
   }
+  async function changeMembership(item: Activity, action: 'add' | 'remove'): Promise<string> {
+    const snapshot = offlineClient?.snapshot() ?? { activities: items, sprints, links, sessions }
+    const active = snapshot.sprints.find(sprint => sprintState(sprint) === 'active')
+    if (!active) throw new Error('Crea o attiva uno Sprint prima di pianificare.')
+    const current = snapshot.activities.find(activity => activity.id === item.id)
+    if (!current) throw new Error('Attività non più disponibile.')
+    const planned = new Set(snapshot.links.filter(link => link.sprint_id === active.id).map(link => link.activity_id))
+    if (action === 'add') {
+      const issue = manualPlanningIssue(current, active, planned)
+      if (issue) throw new Error(issue)
+      const metrics = sprintMetrics(active, entriesForSprint(active, snapshot.links, snapshot.activities), snapshot.sessions)
+      const impact = planningImpact([current], metrics)
+      const summary = current.type === 'story' ? `+${impact.addedSp} SP` : current.type === 'task' ? `+${impact.addedMinutes} minuti di Task indipendenti` : 'il Subtask non aumenta SP o ore dei Task indipendenti'
+      if (!window.confirm(`Aggiungere “${current.title}” allo Sprint attivo? ${summary}. Totali ${impact.plannedSp}/${active.capacity_sp} SP e ${impact.taskMinutes}/${active.capacity_minutes} minuti.${impact.exceeds ? ' La capacità viene superata: confermi?' : ''}`)) return 'Aggiunta annullata. Nessuna modifica applicata.'
+      await addSprintActivity(active.id, current.id)
+    } else {
+      if (!planned.has(current.id)) throw new Error('Attività non presente nello Sprint attivo.')
+      if (current.status === 'in_progress') throw new Error('Cambia prima lo stato dell’attività In Progress per rimuoverla.')
+      if (current.type === 'story' && snapshot.links.some(link => link.sprint_id === active.id && snapshot.activities.some(child => child.id === link.activity_id && child.parent_id === current.id))) throw new Error('Rimuovi prima i Subtask di questa Story.')
+      if (!window.confirm(`Rimuovere “${current.title}” dallo Sprint attivo? L’attività resta nel Product Backlog e lo storico non cambia.`)) return 'Rimozione annullata. Nessuna modifica applicata.'
+      await removeSprintActivity(active.id, current.id)
+    }
+    await refresh()
+    return 'Operazione registrata localmente; attendi la conferma della sincronizzazione.'
+  }
   if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (oppure la chiave anon legacy). Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
   if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form><AppInfo/></div></main>
@@ -248,7 +289,7 @@ export default function App() {
     const children = item.type === 'story' ? orderedChildren(items, item.id) : []
     const expanded = expandedStories.includes(item.id)
     return <article className="card" key={item.id}>
-      <div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatHours(item.estimate_minutes)} h</span>}</div>
+      <div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}</div>
         {item.type === 'story' ? <h3><button className="quiet story-toggle" aria-label={`${expanded ? 'Comprimi' : 'Espandi'} ${item.title}`} aria-expanded={expanded} onClick={() => setExpandedStories(previous => expanded ? previous.filter(id => id !== item.id) : [...previous, item.id])}>{expanded ? '▾' : '▸'} {item.title} · {children.length} Subtask</button></h3> : <h3>{item.title}</h3>}
         {item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}
         {expanded && children.length > 0 && <div className="subtask-list">{children.map((child, childIndex) => backlogCard(child, childIndex, children))}</div>}
@@ -270,5 +311,5 @@ export default function App() {
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
-    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}</div>
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}</div>
 }
