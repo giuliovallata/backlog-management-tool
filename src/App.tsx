@@ -13,11 +13,12 @@ import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 import { version as appVersion } from '../package.json'
 import { transitionConfirmation, useTransitionConfirmation } from './TransitionConfirmation'
+import StrategicLabels from './StrategicLabels'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
 
-function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onOpenStrategy: () => void }) {
+function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onArchive, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onArchive: (activity: Activity) => Promise<boolean>; onOpenStrategy: () => void }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const [estimateHours, setEstimateHours] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(Math.floor(activity.estimate_minutes / 60)))
   const [estimateMinutePart, setEstimateMinutePart] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(activity.estimate_minutes % 60))
@@ -43,6 +44,12 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
     setBusy(true); setError(''); setMembershipMessage('')
     try { setMembershipMessage(await onMembershipChange(activity, included ? 'remove' : 'add')) }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Pianificazione non riuscita') }
+    finally { setBusy(false) }
+  }
+  async function archive() {
+    if (!activity) return
+    setBusy(true); setError('')
+    try { if (await onArchive(activity)) onClose() }
     finally { setBusy(false) }
   }
   function patch(changes: Partial<ActivityInput>) { setForm(previous => ({ ...previous, ...changes })) }
@@ -98,6 +105,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         {error && <p role="alert" className="error">{error}</p>}
         <div className="actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
       </form>
+      {activity && !activity.archived_at && <div className="editor-archive"><button type="button" className="secondary danger" disabled={busy} onClick={() => void archive()}>Archivia attività</button></div>}
     </section>
   </div>
 }
@@ -207,12 +215,12 @@ export default function App() {
     }
     setLoginBusy(false)
   }
-  async function remove(item: Activity) {
-    if (items.some(child => child.parent_id === item.id && !child.archived_at)) { setError('Archivia prima i Subtask di questa User Story.'); return }
-    if (!window.confirm(`Archiviare “${item.title}”? Resterà nello storico degli Sprint.`)) return
+  async function remove(item: Activity): Promise<boolean> {
+    if (items.some(child => child.parent_id === item.id && !child.archived_at)) { setError('Archivia prima i Subtask di questa User Story.'); return false }
+    if (!window.confirm(`Archiviare “${item.title}”? Resterà nello storico degli Sprint.`)) return false
     setBusyId(item.id); setError('')
-    try { await deleteActivity(item.id); await refresh() }
-    catch (cause) { setError(cause instanceof Error ? cause.message : 'Archiviazione non riuscita') }
+    try { await deleteActivity(item.id); await refresh(); return true }
+    catch (cause) { setError(cause instanceof Error ? cause.message : 'Archiviazione non riuscita'); return false }
     finally { setBusyId(null) }
   }
   async function move(item: Activity, direction: -1 | 1) {
@@ -289,11 +297,16 @@ export default function App() {
     const children = item.type === 'story' ? orderedChildren(items, item.id) : []
     const expanded = expandedStories.includes(item.id)
     return <article className="card" key={item.id}>
-      <div className="card-main"><div className="badges"><span>{typeLabels[item.type]}</span><span>{statusLabels[item.status]}</span>{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}</div>
-        {item.type === 'story' ? <h3><button className="quiet story-toggle" aria-label={`${expanded ? 'Comprimi' : 'Espandi'} ${item.title}`} aria-expanded={expanded} onClick={() => setExpandedStories(previous => expanded ? previous.filter(id => id !== item.id) : [...previous, item.id])}>{expanded ? '▾' : '▸'} {item.title} · {children.length} Subtask</button></h3> : <h3>{item.title}</h3>}
-        {item.description && <p className="description">{item.description}</p>}{item.due_date && <p>Scadenza {item.due_date}</p>}
-        {expanded && children.length > 0 && <div className="subtask-list">{children.map((child, childIndex) => backlogCard(child, childIndex, children))}</div>}
-      </div><div className="card-actions"><button className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button><button className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === siblings.length - 1} onClick={() => void move(item, 1)}>↓</button><button className="quiet" onClick={() => setEditor(item)}>Apri</button><button className="quiet danger" disabled={busyId !== null} onClick={() => void remove(item)}>Archivia</button></div>
+      <div className="card-row"><button type="button" className="card-open" aria-label={`Apri dettaglio ${item.title}`} onClick={() => setEditor(item)}>
+        <span className="badges"><span>{typeLabels[item.type]}</span>{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}</span>
+        <span className="card-title" role="heading" aria-level={3}>{item.title}</span><StrategicLabels activity={item} strategy={strategy}/>
+        {item.description && <span className="description">{item.description}</span>}{item.due_date && <span className="card-due">Scadenza {item.due_date}</span>}
+      </button><div className="card-actions">
+        {item.type === 'story' && children.length > 0 && <button type="button" className="quiet story-toggle" aria-label={`${expanded ? 'Comprimi' : 'Espandi'} ${item.title}`} aria-expanded={expanded} onClick={() => setExpandedStories(previous => expanded ? previous.filter(id => id !== item.id) : [...previous, item.id])}>{expanded ? '▾' : '▸'} {children.length}</button>}
+        <button type="button" className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button>
+        <button type="button" className="quiet" aria-label={`Sposta giù ${item.title}`} disabled={busyId !== null || index === siblings.length - 1} onClick={() => void move(item, 1)}>↓</button>
+      </div></div>
+      {expanded && children.length > 0 && <div className="subtask-list">{children.map((child, childIndex) => backlogCard(child, childIndex, children))}</div>}
     </article>
   }
   return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => setView('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
@@ -307,9 +320,9 @@ export default function App() {
       <label>Filtro attività<select value={backlogFilter} onChange={event => setBacklogFilter(event.target.value as 'all' | 'story' | 'task')}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task</option></select></label>
       {topLevel.length === 0 && <div className="empty"><h2>{visible.length ? 'Nessuna attività per questo filtro' : 'Il backlog è vuoto'}</h2><p>{visible.length ? <button className="quiet" onClick={() => setBacklogFilter('all')}>Mostra tutte</button> : 'Crea una User Story o un Task per iniziare.'}</p></div>}
       {priorities.map(priority => { const group = topLevel.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => backlogCard(item, index, group))}</div></section> })}
-    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} syncStatus={syncStatus}/>}
+    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} strategy={strategy} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} syncStatus={syncStatus}/>}
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking} requestTransitionConfirmation={requestTransitionConfirmation}/>
-    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}{transitionDialog}</div>
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onArchive={remove} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}{transitionDialog}</div>
 }

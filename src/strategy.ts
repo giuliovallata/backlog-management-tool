@@ -73,6 +73,20 @@ export function inheritedLinks(activity: Activity, links: StrategicLink[]): Arra
   const ownerId = activity.type === 'subtask' ? activity.parent_id : activity.id
   return links.filter(link => link.activity_id === ownerId && !link.removed_at).map(link => ({ ...link, inherited: activity.type === 'subtask' }))
 }
+
+export function linkedObjectives(activity: Activity, strategy: StrategySnapshot): StrategicNode[] {
+  const nodes = new Map(strategy.nodes.map(node => [node.id, node]))
+  const found = new Map<string, StrategicNode>()
+  for (const link of inheritedLinks(activity, strategy.strategicLinks)) {
+    const kr = nodes.get(link.kr_id)
+    const objective = nodes.get(kr?.parent_id ?? '')
+    if (kr?.kind === 'kr' && !kr.archived_at && objective?.kind === 'objective' && !objective.archived_at) {
+      found.set(objective.id, objective)
+    }
+  }
+  return [...found.values()].sort((a, b) => (a.year ?? 0) - (b.year ?? 0) ||
+    (a.quarter ?? 0) - (b.quarter ?? 0) || a.title.localeCompare(b.title, 'it') || a.id.localeCompare(b.id))
+}
 export function automaticValue(kr: StrategicNode, links: StrategicLink[], activities: Activity[], sessions: TimeSession[], complete: boolean): number | null {
   if (kr.kind !== 'kr' || kr.mode !== 'automatic' || !kr.auto_metric || !complete || !kr.year || !kr.quarter) return null
   const from = Date.parse(`${kr.year}-${String((kr.quarter - 1) * 3 + 1).padStart(2, '0')}-01T00:00:00Z`)
