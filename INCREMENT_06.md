@@ -4,12 +4,12 @@
 Consentire di identificare rapidamente la prossima attività da svolgere, sulla base delle priorità e del tempo disponibile, riducendo le operazioni manuali di gestione del backlog.
 
 ## Baseline e perimetro
-Incrementi 1–5 rilasciati in produzione e approvati dal Product Owner; baseline applicativa 0.1.1. US07, ENH-001–004 e, a seguito della validazione in Preview, ENH-007–009 (Issue #14–16) e BUG-008 (Issue #17) sono autorizzati per questo incremento. Partire dal branch increment-06 derivato da main. PR draft verso main; nessun merge, modifica di produzione o applicazione remota di migrazioni durante lo sviluppo. Preservare tutti i flussi esistenti, in particolare strategia/OKR, budget (Preview 1 USD/mese, produzione 4 USD/mese), RLS/allowlist, WIP globale 1, timer, storico, coda e conflitti offline. Non introdurre progetti/categorie, planning AI basato sulla capacità/velocity, review/carryover, retrospettiva, ricorrenze, notifiche nuove, analytics o nuovi servizi a pagamento.
+Incrementi 1–5 rilasciati in produzione e approvati dal Product Owner; baseline applicativa 0.1.1. US07, ENH-001–004 e, a seguito della validazione in Preview, ENH-007–009 (Issue #14–16), BUG-008 (Issue #17) e BUG-009 (Issue #18) sono autorizzati per questo incremento. Partire dal branch increment-06 derivato da main. PR draft verso main; nessun merge, modifica di produzione o applicazione remota di migrazioni durante lo sviluppo. Preservare tutti i flussi esistenti, in particolare strategia/OKR, budget (Preview 1 USD/mese, produzione 4 USD/mese), RLS/allowlist, WIP globale 1, timer, storico, coda e conflitti offline. Non introdurre progetti/categorie, planning AI basato sulla capacità/velocity, review/carryover, retrospettiva, ricorrenze, notifiche nuove, analytics o nuovi servizi a pagamento.
 
 ## Development Backlog
 US07.1 (Highest), US07.2–07.5 (High), ENH-001 (Highest), ENH-002–004 (High). TECH06.1–06.3 trasversali e necessari per la DoD. Dipendenze: vincoli atomici e offline per ENH-001, presentazione gerarchica e ordinamento per ENH-002/003, motore Daily Focus e integrazione con assistente, verifiche. Stime da definire dal team di sviluppo dopo analisi tecnica.
 
-Estensione approvata dopo la validazione: BUG-008 (Highest), ENH-007–009 (High). La stima resta obbligatoria per la pianificazione manuale di Sprint. L'inclusione confermata durante una transizione di stato segue ENH-001 e può includere attività senza stima; i due percorsi non vanno confusi.
+Estensione approvata dopo la validazione: BUG-008 e BUG-009 (Highest), ENH-007–009 (High). La stima resta obbligatoria per la pianificazione manuale di Sprint. L'inclusione confermata durante una transizione di stato segue ENH-001 e può includere attività senza stima; i due percorsi non vanno confusi.
 
 ### US07.1 — Daily Focus: selezionare una sola prossima attività
 Come utente voglio dichiarare il tempo disponibile e ricevere una sola proposta eseguibile senza dover consultare il backlog.
@@ -77,6 +77,7 @@ Come utente voglio dichiarare il tempo disponibile e ricevere una sola proposta 
 - Pianificazione manuale richiede stima secondo US03.3; l'inclusione tramite cambio stato ENH-001 mantiene l'eccezione senza inventare stime. Test su desktop, Android, reload e offline.
 
 ### ENH-008 — Selezione avanzata per lo Sprint (Issue #15)
+- Dopo la validazione Preview, l'intera sezione di selezione è espandibile e chiusa di default, con intestazione e controllo chiari. Ricerca e selezioni restano conservate durante compressione e riapertura, anche su Android.
 - Sostituire il select di aggiunta con lista responsive ricercabile: titolo, tipo, priorità, stato, stima, relazione Story/Subtask, ordinamento ENH-002/003. Story espandibili con figli; Task indipendenti distinti.
 - Mostrare descrizione e Acceptance Criteria presenti, senza duplicarli o inventarli. Selezione multipla esplicita, anche al tocco, con riepilogo di attività, SP, minuti dei Task indipendenti e impatto capacità senza doppio conteggio dei Subtask.
 - Segnalare le stime mancanti e aprire la scheda. Escludere archiviati/già presenti e rispettare In Progress; Story e Subtask possono essere scelti nella stessa operazione, con Story pianificata prima del figlio. Nessuna aggiunta manuale senza stima.
@@ -92,6 +93,11 @@ Come utente voglio dichiarare il tempo disponibile e ricevere una sola proposta 
 - Con due Story Highest senza Subtask dichiarate entrambe oltre lo slot di 50 minuti e un Task Sprint compatibile, proporre il Task dopo due domande, senza ripeterle. Rispettare precedenza, priorità e tie-break.
 - Le alternative escludono solo candidati rifiutati, conservano le altre durate e chiedono dati nuovi solo per candidati ignoti. Se non c'è compatibilità, proporre lavoro parziale secondo perimetro/priorità; se non resta nulla, messaggio chiaro. Cambiamento dello slot, nuova ricerca o dati rilevanti cambiati azzerano durate e scarti.
 - Motore condiviso online/offline/assistente, senza scritture o chiamate AI aggiuntive per ranking, conferma/WIP/timer/sync invariati. Regressione unitaria ed E2E online/offline.
+
+### BUG-009 — Conferma cambio attività In Progress (Issue #18)
+- Con due Task già nello Sprint attivo, la Kanban chiede una conferma leggibile con i nomi di entrambi e le conseguenze prima di accodare il cambio. Annullare non cambia stato, timer, associazioni o coda; confermare ferma la sessione precedente, riporta la precedente attività a To Do e avvia quella nuova atomicamente, con WIP globale 1.
+- Usare la stessa conferma affidabile per editor, Daily Focus e assistente; conservare la conferma di inclusione quando la destinazione è fuori Sprint. Online e offline usano il percorso versionato e la coda idempotente. Una conferma legata a un WIP diverso da quello attuale viene rifiutata; nessun doppio conteggio del tempo.
+- Verificare annullamento, switch, timer/storico, riconnessione e conflitto obsoleto con test unitari, SQL/RLS ed E2E. Ripetere in Preview su desktop e Android reali prima di approvare la PR.
 
 ### TECH06.1 — Persistenza, sicurezza e integrità
 - Migrazioni additive versionate successive alla 00009, solo se necessarie, mai riscrivere migrazioni già applicate; upgrade su dati esistenti e database vuoto. RLS/allowlist, ownership, privilegi minimi e protezione RPC, transazioni, invarianti WIP/Sprint/sessioni, versioni, audit e idempotenza. Test diretti di accesso anon/authenticated, account non autorizzato, isolamento tra owner e concorrenza.

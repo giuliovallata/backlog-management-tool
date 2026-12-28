@@ -167,4 +167,7 @@ if ! (grep -q 'applied' "$output_a" && grep -q 'sprint_inclusion_required' "$out
   exit 1
 fi
 apply_sql_file increment02legacy supabase/migrations/20260101000010_daily_focus.sql
+apply_sql_file increment02test supabase/migrations/20260101000011_confirm_wip_switch.sql
+apply_sql_file increment02test supabase/tests/bug_009.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000011_confirm_wip_switch.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

@@ -12,6 +12,7 @@ import { manualPlanningIssue, planningImpact } from './planning'
 import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 import { version as appVersion } from '../package.json'
+import { transitionConfirmation, useTransitionConfirmation } from './TransitionConfirmation'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
@@ -102,6 +103,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
 }
 
 export default function App() {
+  const { request: requestTransitionConfirmation, dialog: transitionDialog } = useTransitionConfirmation()
   const [user, setUser] = useState<User | null>(null)
   const [checking, setChecking] = useState(configured)
   const [items, setItems] = useState<Activity[]>([])
@@ -227,10 +229,8 @@ export default function App() {
     try {
       let result = await transitionActivity(item.id, status)
       if (result.requires_confirmation) {
-        const capacity = item.type === 'subtask' ? 'Il Subtask non aggiunge ore o SP alla capacità pianificata.' : item.type === 'story' ? `Aggiunge ${item.estimate_points ?? 'SP non stimati'} SP pianificati.` : `Aggiunge ${item.estimate_minutes ?? 'durata non stimata'} minuti di Task indipendenti.`
-        const inclusion = result.requires_inclusion ? `Includere “${item.title}” nello Sprint “${result.sprint_title}” e cambiare stato? ${capacity} ` : ''
-        const switching = result.current_id ? `Fermare “${result.current_title}”, riportarla a To Do e avviare “${item.title}”?` : ''
-        if (!window.confirm(inclusion + switching)) return false
+        const prompt = transitionConfirmation(result, item)
+        if (!await requestTransitionConfirmation(prompt.title, prompt.message)) { await refresh(); return false }
         result = await transitionActivity(item.id, status, Boolean(result.current_id), result.current_id ?? null, Boolean(result.requires_inclusion), result.sprint_id ?? null)
       }
       if (result.changed) await refresh()
@@ -299,7 +299,7 @@ export default function App() {
   return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => setView('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => setView('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => setView('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => setView('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
     {pwaAvailable && <div className="update-banner" role="status">Nuova versione disponibile. {pwaDismissed ? <button className="quiet" onClick={() => setPwaDismissed(false)}>Mostra aggiornamento</button> : <><button disabled={Boolean(editor) || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing'} onClick={() => void activatePwaUpdate().catch(cause => setError(cause instanceof Error ? cause.message : 'Aggiornamento non riuscito'))}>Aggiorna ora</button><button className="quiet" onClick={() => setPwaDismissed(true)}>Più tardi</button>{(editor || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing') && <span>Concludi l’attività in corso prima di aggiornare.</span>}</>}</div>}
     <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
-    {offlineClient && <ConflictPanel client={offlineClient} report={setError}/>}
+    {offlineClient && <ConflictPanel client={offlineClient} report={setError} requestTransitionConfirmation={requestTransitionConfirmation}/>}
     {error && <div className="global-error error banner" role="alert">{error} <button className="quiet" onClick={() => setError('')}>Chiudi</button></div>}
     {items.filter(item => item.status === 'in_progress' && !item.archived_at && !links.some(link => sprints.some(sprint => sprint.id === link.sprint_id && (sprint.lifecycle_state === 'active' || !sprint.lifecycle_state && !sprint.closed_at)) && link.activity_id === item.id)).map(item => <section key={item.id} className="legacy-banner"><h2>Attività In Progress fuori Sprint: {item.title}</h2><p>Regolarizza esplicitamente l’appartenenza allo Sprint. I tempi già registrati restano invariati.</p><button onClick={() => void includeCurrent(item)}>Includi nello Sprint attivo</button></section>)}
     {legacy.length > 0 && <section className="legacy-banner"><h2>Regolarizza le attività In Progress precedenti</h2><p>Non esistono sessioni per il tempo precedente. Includi prima tutte le attività nello Sprint attivo, poi scegli una sola attività da riprendere da ora oppure fermale tutte. Fino alla conferma non possono partire nuovi timer.</p><div className="legacy-actions"><select aria-label="Attività da riprendere" value={legacyChoice} onChange={event => setLegacyChoice(event.target.value)}><option value="">Ferma tutte, torna a To Do</option>{legacy.map(item => <option key={item.id} value={item.id}>Riprendi {item.title}</option>)}</select><button onClick={() => void regularize()}>Conferma regolarizzazione</button></div></section>}
@@ -307,9 +307,9 @@ export default function App() {
       <label>Filtro attività<select value={backlogFilter} onChange={event => setBacklogFilter(event.target.value as 'all' | 'story' | 'task')}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task</option></select></label>
       {topLevel.length === 0 && <div className="empty"><h2>{visible.length ? 'Nessuna attività per questo filtro' : 'Il backlog è vuoto'}</h2><p>{visible.length ? <button className="quiet" onClick={() => setBacklogFilter('all')}>Mostra tutte</button> : 'Crea una User Story o un Task per iniziare.'}</p></div>}
       {priorities.map(priority => { const group = topLevel.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => backlogCard(item, index, group))}</div></section> })}
-    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} openActivity={setEditor} syncStatus={syncStatus}/>}
+    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} syncStatus={syncStatus}/>}
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
-      snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking}/>
-    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}</div>
+      snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking} requestTransitionConfirmation={requestTransitionConfirmation}/>
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}{transitionDialog}</div>
 }

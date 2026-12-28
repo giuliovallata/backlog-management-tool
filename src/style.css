@@ -50,4 +50,17 @@
 .planning-summary{border-top:1px solid #dce3ed;padding-top:.8rem;display:grid;gap:.4rem}
 .planning-summary h3{font-weight:750}
 .planning-summary .actions{margin-top:.2rem}
+.planning-header{display:flex;align-items:center;justify-content:space-between;gap:.8rem}
+.planning-header h2{margin:0}
+.planning-header p{margin:.25rem 0 0;color:#475569;font-size:.85rem}
+.planning-header button{flex-shrink:0}
+.planning-content{display:grid;gap:.6rem;margin-top:.8rem}
+.planning-content[hidden]{display:none}
 @media(max-width:650px){.planning-list{max-height:28rem}.planning-children{padding-left:.8rem}.planning-summary .actions{flex-wrap:wrap}}
+@media(max-width:650px){.planning-header{align-items:flex-start;flex-direction:column}.planning-header button{width:100%}}
+
+.transition-confirm-overlay{position:fixed;inset:0;z-index:30;background:#0f172abf;display:grid;place-items:center;padding:1rem}
+.transition-confirm{width:min(100%,34rem);max-height:90vh;overflow:auto;background:#fff;border-radius:14px;padding:1.4rem;box-shadow:0 12px 40px #0004}
+.transition-confirm h2{font-size:1.2rem;font-weight:750;margin:0 0 .7rem}
+.transition-confirm p{line-height:1.5;overflow-wrap:anywhere}
+.transition-confirm .actions{flex-wrap:wrap}

@@ -3,8 +3,9 @@ import { includeInProgress, offlineClient, transitionActivity } from './api'
 import { focusFingerprint, parseFocusDuration, selectDailyFocus, type FocusProposal, type FocusResult } from './dailyFocus'
 import { priorityLabels, statusLabels, type Activity } from './domain'
 import type { Snapshot } from './offline/model'
+import { transitionConfirmation, type RequestTransitionConfirmation } from './TransitionConfirmation'
 
-export default function DailyFocus({ snapshot, offline, refresh, request }: { snapshot: Snapshot; offline: boolean; refresh: () => Promise<void>; request?: string }) {
+export default function DailyFocus({ snapshot, offline, refresh, request, requestTransitionConfirmation }: { snapshot: Snapshot; offline: boolean; refresh: () => Promise<void>; request?: string; requestTransitionConfirmation: RequestTransitionConfirmation }) {
   const requestDuration = request ? /\b\d+(?:[,.]\d+)?\s*(?:minuto|minuti|min|ora|ore|h)\b/i.exec(request)?.[0] ?? '' : ''
   const [minutes, setMinutes] = useState(requestDuration)
   const [indicative, setIndicative] = useState('')
@@ -61,10 +62,8 @@ export default function DailyFocus({ snapshot, offline, refresh, request }: { sn
     try {
       let result = await transitionActivity(activity.id, 'in_progress')
       if (result.requires_confirmation) {
-        const capacity = activity.type === 'subtask' ? 'Il Subtask non aumenta ore o SP pianificati.' : activity.type === 'story' ? `Aggiunge ${activity.estimate_points ?? 'SP non stimati'} SP pianificati.` : `Aggiunge ${activity.estimate_minutes ?? 'durata non stimata'} minuti di Task indipendenti.`
-        const inclusion = result.requires_inclusion ? `Includere “${activity.title}” nello Sprint “${result.sprint_title}” e iniziare? ${capacity} ` : ''
-        const switching = result.current_id ? `Fermare “${result.current_title}” e riportarla a To Do?` : ''
-        if (!window.confirm(inclusion + switching)) return
+        const prompt = transitionConfirmation(result, activity)
+        if (!await requestTransitionConfirmation(prompt.title, prompt.message)) return
         if (proposal.fingerprint !== focusFingerprint(offlineClient?.snapshot() ?? snapshot)) {
           setProposal(null); setMessage('I dati sono cambiati durante la conferma. Genera una nuova proposta.'); return
         }

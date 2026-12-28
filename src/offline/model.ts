@@ -306,6 +306,8 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     const current = next.activities.find(item => item.status === 'in_progress')
     const open = next.sessions.find(item => !item.ended_at)
     if (status === 'in_progress' && current && current.id !== activity.id && !plannedSprint(next, current.id)) throw new Error('Includi prima l’attività corrente nello Sprint attivo')
+    if (status === 'in_progress' && data.confirmed_switch_from_id && (!current || data.confirmed_switch_from_id !== current.id)) throw new Error('L’attività In Progress è cambiata, riprova')
+    if (status === 'in_progress' && current && current.id !== activity.id && data.confirmed_switch_from_id !== current.id) throw new Error('Conferma prima il cambio dell’attività In Progress')
     if ((current && !open) || (!current && open)) throw new Error('Sessione attiva incoerente')
     if (open && Date.parse(now) < Date.parse(open.started_at)) throw new Error('Orologio non coerente con la sessione')
     if (current && (status === 'in_progress' || current.id === activity.id)) {

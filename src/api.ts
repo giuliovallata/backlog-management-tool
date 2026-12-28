@@ -90,6 +90,7 @@ export async function transitionActivity(activityId: string, status: string, con
   }
   await client.enqueue('transition', { activity_id: activityId, status, at: new Date().toISOString(),
     include_sprint_id: include ? sprint.id : null,
+    confirmed_switch_from_id: switchNeeded && confirmSwitch ? current?.id : null,
     new_session_id: status === 'in_progress' ? crypto.randomUUID() : null })
   return { changed: true }
 }

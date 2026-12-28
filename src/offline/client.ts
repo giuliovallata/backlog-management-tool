@@ -402,7 +402,7 @@ export class OfflineClient {
     this.notify(); void this.sync()
   }
 
-  async resolveGeneric(operationId: string, choice: 'local' | 'remote'): Promise<void> {
+  async resolveGeneric(operationId: string, choice: 'local' | 'remote', confirmedCurrentId?: string | null): Promise<void> {
     const scope = this.scope, ownerId = this.ownerId
     if (!scope || !ownerId) throw new Error('Sessione locale non disponibile')
     const remoteSnapshot = choice === 'local' ? await this.fetchRemote() : null
@@ -428,6 +428,11 @@ export class OfflineClient {
           if (!active) throw new Error('Crea o attiva uno Sprint prima di riprovare la transizione')
           if (remoteSnapshot.activities.find(item => item.id === op.data.activity_id)?.status === op.data.status) throw new Error('Lo stato remoto è già quello richiesto. Conserva il remoto per evitare sessioni duplicate.')
           op.data.include_sprint_id = remoteSnapshot.links.some(link => link.sprint_id === active.id && link.activity_id === op.data.activity_id) ? null : active.id
+          const remoteCurrent = remoteSnapshot.activities.find(item => item.status === 'in_progress' && item.id !== op.data.activity_id && !item.legacy_wip)
+          if (op.data.status === 'in_progress' && (confirmedCurrentId === undefined || (remoteCurrent?.id ?? null) !== confirmedCurrentId)) {
+            throw new Error('L’attività In Progress è cambiata. Aggiorna i dati e conferma di nuovo il WIP mostrato.')
+          }
+          op.data.confirmed_switch_from_id = op.data.status === 'in_progress' ? confirmedCurrentId : null
         }
         current.confirmed = remoteSnapshot
         op.expected = makeOperation(remoteSnapshot, op.kind, op.data).expected

@@ -13,7 +13,7 @@ async function openBoard(page: Page, withSprint = true) {
     sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
     injectTimeConflict: false, timeResolution: null as Record<string, unknown> | null,
-    dropReplyAfterApply: false, injectSprintConflict: false, injectPlanningConflict: false,
+    dropReplyAfterApply: false, injectSprintConflict: false, injectPlanningConflict: false, injectSwitchConflict: false,
     transitionRequests: [] as Array<Record<string, unknown>> }
   await page.route('https://example.supabase.co/**', async route => {
     const url = new URL(route.request().url())
@@ -45,6 +45,10 @@ async function openBoard(page: Page, withSprint = true) {
           activity: { id: 'remote-task', title: 'Attività remota' },
           session: remoteSession
         } })
+      }
+      if (input.p_kind === 'transition' && state.injectSwitchConflict) {
+        state.injectSwitchConflict = false
+        return json({ status: 'conflict', reason: 'switch_confirmation_required' })
       }
       if (input.p_kind === 'session_reconcile') state.timeResolution = input
       if (input.p_kind === 'sprint_create' && state.injectSprintConflict) {
@@ -86,6 +90,14 @@ async function openBoard(page: Page, withSprint = true) {
         if (child) Object.assign(child, { subtask_rank: (index + 1) * 1024 })
       })
       if (input.p_kind === 'transition') {
+        const current = state.activities.find(item => item.status === 'in_progress' && !item.legacy_wip)
+        if ((input.p_expected.current_id ?? null) !== (current?.id ?? null)) return json({ status: 'conflict', reason: 'wip_changed' })
+        if (input.p_data.status === 'in_progress' && current && current.id !== input.p_data.activity_id) {
+          if (input.p_data.confirmed_switch_from_id !== current.id) return json({ status: 'conflict', reason: 'switch_confirmation_required' })
+          current.status = 'todo'
+          const previous = state.sessions.find(session => session.activity_id === current.id && !session.ended_at)
+          if (previous) previous.ended_at = input.p_data.at
+        }
         state.transitionRequests.push(input)
         if (input.p_data.include_sprint_id && !state.links.some(link => link.sprint_id === input.p_data.include_sprint_id && link.activity_id === input.p_data.activity_id))
           state.links.push({ sprint_id: input.p_data.include_sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
@@ -120,6 +132,121 @@ test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async (
   await expect(page.getByRole('heading', { name: 'Le tue attività' })).toBeVisible()
 })
 
+for (const offline of [false, true]) test(`BUG-009 Kanban conferma cambio Task nello Sprint ${offline ? 'offline' : 'online'}`, async ({ page, context }) => {
+  await page.addInitScript(() => { window.confirm = () => true })
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'task-a', title: 'Task corrente', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 50, status: 'in_progress', rank: 2048 },
+    { ...activity, id: 'task-b', title: 'Task successivo', type: 'task', priority: 'medium', estimate_points: null, estimate_minutes: 40, rank: 3072 })
+  state.links.push({ sprint_id: 's', activity_id: 'task-a', owner_id: userId, added_at: '', closed_snapshot: null },
+    { sprint_id: 's', activity_id: 'task-b', owner_id: userId, added_at: '', closed_snapshot: null })
+  state.sessions.push({ id: 'session-a', owner_id: userId, activity_id: 'task-a', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
+  await page.reload()
+  await expect(page.getByRole('heading', { name: 'Task corrente' })).toBeVisible()
+  if (offline) { await context.setOffline(true); await page.reload() }
+  await page.getByLabel('Stato Task successivo').selectOption('in_progress')
+  const prompt = page.getByRole('alertdialog', { name: 'Conferma cambio attività' })
+  await expect(prompt).toContainText('Task corrente')
+  await expect(prompt).toContainText('Task successivo')
+  await expect(prompt).toContainText('timer')
+  await prompt.getByRole('button', { name: 'Annulla' }).click()
+  await expect(page.getByLabel('Stato Task successivo')).toHaveValue('todo')
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.activities.find(item => item.id === 'task-a')?.status).toBe('in_progress')
+  expect(state.activities.find(item => item.id === 'task-b')?.status).toBe('todo')
+  expect(state.sessions.filter(session => !session.ended_at).map(session => session.id)).toEqual(['session-a'])
+  await page.getByLabel('Stato Task successivo').selectOption('in_progress')
+  await expect(prompt).toBeVisible()
+  await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
+  await expect(page.locator('.kanban-card').filter({ hasText: 'Task successivo' }).getByLabel('Stato Task successivo')).toHaveValue('in_progress')
+  if (offline) {
+    expect(state.transitionRequests).toHaveLength(0)
+    await context.setOffline(false)
+  }
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'task-b', status: 'in_progress', confirmed_switch_from_id: 'task-a' })
+  expect(state.activities.find(item => item.id === 'task-a')?.status).toBe('todo')
+  expect(state.activities.find(item => item.id === 'task-b')?.status).toBe('in_progress')
+  expect(state.sessions.find(session => session.id === 'session-a')?.ended_at).not.toBeNull()
+  expect(state.sessions.filter(session => !session.ended_at).map(session => session.activity_id)).toEqual(['task-b'])
+})
+
+test('BUG-009 editor combina inclusione e cambio WIP senza scrivere dopo annullamento', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'editor-current', title: 'Task corrente editor', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 50, status: 'in_progress' },
+    { ...activity, id: 'editor-target', title: 'Task fuori Sprint editor', type: 'task', priority: 'medium', estimate_points: null, estimate_minutes: 40 })
+  state.links.push({ sprint_id: 's', activity_id: 'editor-current', owner_id: userId, added_at: '', closed_snapshot: null })
+  state.sessions.push({ id: 'editor-session', owner_id: userId, activity_id: 'editor-current', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.locator('.card').filter({ hasText: 'Task fuori Sprint editor' }).getByRole('button', { name: 'Apri' }).click()
+  await page.getByLabel('Stato').selectOption('in_progress')
+  await page.getByRole('dialog', { name: 'Modifica attività' }).getByRole('button', { name: 'Salva' }).click()
+  const prompt = page.getByRole('alertdialog', { name: 'Conferma cambio attività' })
+  await expect(prompt).toContainText('Includere')
+  await expect(prompt).toContainText('Task corrente editor')
+  await prompt.getByRole('button', { name: 'Annulla' }).click()
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.links.some(link => link.activity_id === 'editor-target')).toBe(false)
+  await page.getByRole('dialog', { name: 'Modifica attività' }).getByRole('button', { name: 'Salva' }).click()
+  await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'editor-target', include_sprint_id: 's', confirmed_switch_from_id: 'editor-current' })
+  expect(state.links.filter(link => link.activity_id === 'editor-target')).toHaveLength(1)
+  expect(state.activities.find(item => item.id === 'editor-current')?.status).toBe('todo')
+})
+
+test('BUG-009 conferma Kanban obsoleta mostra conflitto senza cambiare timer remoto', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'stale-a', title: 'Task A', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 50, status: 'in_progress' },
+    { ...activity, id: 'stale-b', title: 'Task B', type: 'task', priority: 'medium', estimate_points: null, estimate_minutes: 40 })
+  state.links.push({ sprint_id: 's', activity_id: 'stale-a', owner_id: userId, added_at: '', closed_snapshot: null },
+    { sprint_id: 's', activity_id: 'stale-b', owner_id: userId, added_at: '', closed_snapshot: null })
+  state.sessions.push({ id: 'stale-session-a', owner_id: userId, activity_id: 'stale-a', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
+  await page.reload()
+  await page.getByLabel('Stato Task B').selectOption('in_progress')
+  const prompt = page.getByRole('alertdialog', { name: 'Conferma cambio attività' })
+  await expect(prompt).toContainText('Task A')
+  state.activities.find(item => item.id === 'stale-a')!.status = 'todo'
+  state.activities.push({ ...activity, id: 'stale-c', title: 'Task remoto', type: 'task', priority: 'low', estimate_points: null, estimate_minutes: 30, status: 'in_progress' })
+  state.sessions.find(session => session.id === 'stale-session-a')!.ended_at = new Date().toISOString()
+  state.sessions.push({ id: 'stale-session-c', owner_id: userId, activity_id: 'stale-c', sprint_id: 's', started_at: new Date().toISOString(), ended_at: null })
+  await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  expect(state.transitionRequests).toHaveLength(0)
+  expect(state.activities.find(item => item.id === 'stale-b')?.status).toBe('todo')
+  expect(state.sessions.filter(session => !session.ended_at).map(session => session.activity_id)).toEqual(['stale-c'])
+})
+
+test('BUG-009 retry di un conflitto WIP richiede una nuova conferma legata allo stato remoto', async ({ page }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'retry-a', title: 'Task corrente retry', type: 'task', estimate_points: null, estimate_minutes: 50, status: 'in_progress' },
+    { ...activity, id: 'retry-b', title: 'Task destinazione retry', type: 'task', estimate_points: null, estimate_minutes: 40 })
+  for (const id of ['retry-a', 'retry-b']) state.links.push({ sprint_id: 's', activity_id: id, owner_id: userId, added_at: '', closed_snapshot: null })
+  state.sessions.push({ id: 'retry-session', owner_id: userId, activity_id: 'retry-a', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
+  state.injectSwitchConflict = true
+  await page.reload()
+  await page.getByLabel('Stato Task destinazione retry').selectOption('in_progress')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Conferma cambio' }).click()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  expect(state.transitionRequests).toHaveLength(0)
+  const retry = page.locator('.conflict-card').getByRole('button', { name: 'Mantieni locale' })
+  await retry.click()
+  const prompt = page.getByRole('alertdialog', { name: 'Conferma cambio attività' })
+  await expect(prompt).toContainText('Task corrente retry')
+  await expect(prompt).toContainText('Task destinazione retry')
+  await prompt.getByRole('button', { name: 'Annulla' }).click()
+  expect(state.transitionRequests).toHaveLength(0)
+  await retry.click()
+  await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'retry-b', confirmed_switch_from_id: 'retry-a' })
+  expect(state.sessions.filter(session => !session.ended_at).map(session => session.activity_id)).toEqual(['retry-b'])
+})
+
 test('Daily Focus manuale propone una sola attività dello Sprint e avvia solo dopo conferma', async ({ page }) => {
   const state = await openBoard(page)
   state.activities[0].status = 'done'
@@ -135,6 +262,37 @@ test('Daily Focus manuale propone una sola attività dello Sprint e avvia solo d
   await expect.poll(() => state.transitionRequests.length).toBe(1)
   expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'short-task', status: 'in_progress' })
   expect(state.sessions.filter(session => !session.ended_at)).toHaveLength(1)
+})
+
+for (const offline of [false, true]) test(`BUG-009 Daily Focus conferma cambio attività ${offline ? 'offline' : 'online'}`, async ({ page, context }) => {
+  const state = await openBoard(page)
+  state.activities[0].status = 'done'
+  state.activities.push({ ...activity, id: 'focus-current', title: 'Focus corrente', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 80, status: 'in_progress' },
+    { ...activity, id: 'focus-next', title: 'Focus alternativo', type: 'task', priority: 'medium', estimate_points: null, estimate_minutes: 30 })
+  state.links.push({ sprint_id: 's', activity_id: 'focus-current', owner_id: userId, added_at: '', closed_snapshot: null },
+    { sprint_id: 's', activity_id: 'focus-next', owner_id: userId, added_at: '', closed_snapshot: null })
+  state.sessions.push({ id: 'focus-session', owner_id: userId, activity_id: 'focus-current', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
+  await page.reload()
+  await expect(page.locator('.kanban-card')).toHaveCount(3)
+  await expect(page.locator('.sync-indicator')).toContainText('Online')
+  if (offline) { await context.setOffline(true); await page.reload() }
+  const focus = page.locator('.daily-focus')
+  await focus.getByLabel('Tempo disponibile').fill('45 minuti')
+  await focus.getByRole('button', { name: 'Proponi attività' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Focus corrente')
+  await focus.getByRole('button', { name: 'Proponi alternativa' }).click()
+  await expect(focus.locator('.focus-proposal')).toContainText('Focus alternativo')
+  await focus.getByRole('button', { name: 'Inizia attività' }).click()
+  const prompt = page.getByRole('alertdialog', { name: 'Conferma cambio attività' })
+  await expect(prompt).toContainText('Focus corrente')
+  await prompt.getByRole('button', { name: 'Annulla' }).click()
+  expect(state.transitionRequests).toHaveLength(0)
+  await focus.getByRole('button', { name: 'Inizia attività' }).click()
+  await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
+  if (offline) { expect(state.transitionRequests).toHaveLength(0); await context.setOffline(false) }
+  await expect.poll(() => state.transitionRequests.length).toBe(1)
+  expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'focus-next', confirmed_switch_from_id: 'focus-current' })
+  expect(state.sessions.filter(session => !session.ended_at).map(session => session.activity_id)).toEqual(['focus-next'])
 })
 
 test('Daily Focus online chiede una nuova durata per ogni alternativa senza stima', async ({ page }) => {
@@ -176,12 +334,13 @@ test('Daily Focus richiede conferma per inclusione atomica di un Task fuori Spri
   await page.getByLabel('Tempo disponibile').fill('45 minuti')
   await page.getByRole('button', { name: 'Proponi attività' }).click()
   await expect(page.locator('.focus-proposal')).toContainText('Product Backlog')
-  page.once('dialog', async dialog => { expect(dialog.message()).toContain('Includere'); await dialog.dismiss() })
   await page.getByRole('button', { name: 'Inizia attività' }).click()
+  await expect(page.getByRole('alertdialog', { name: 'Conferma inclusione nello Sprint' })).toContainText('Includere')
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Annulla' }).click()
   expect(state.transitionRequests).toHaveLength(0)
   expect(state.links.some(link => link.activity_id === 'outside-task')).toBe(false)
-  page.once('dialog', async dialog => { expect(dialog.message()).toContain('Includere'); await dialog.accept() })
   await page.getByRole('button', { name: 'Inizia attività' }).click()
+  await page.getByRole('alertdialog').getByRole('button', { name: 'Conferma inclusione' }).click()
   await expect.poll(() => state.transitionRequests.length).toBe(1)
   expect(state.transitionRequests[0].p_data).toMatchObject({ activity_id: 'outside-task', include_sprint_id: 's', status: 'in_progress' })
   expect(state.links.filter(link => link.activity_id === 'outside-task')).toHaveLength(1)
@@ -328,6 +487,9 @@ test('ENH-008 lista gerarchica seleziona Story, figlio e Task con riepilogo e co
   state.activities.push({ ...activity, id: 'missing-task', title: 'Task senza stima', type: 'task', priority: 'low', estimate_points: null, estimate_minutes: null, rank: 5120 })
   await page.reload()
   const picker = page.locator('.planning')
+  await expect(picker.getByRole('button', { name: 'Espandi sezione' })).toHaveAttribute('aria-expanded', 'false')
+  await expect(picker.getByLabel('Cerca attività')).toBeHidden()
+  await picker.getByRole('button', { name: 'Espandi sezione' }).click()
   await expect(picker.getByLabel('Seleziona Task senza stima')).toBeDisabled()
   await expect(picker).toContainText('Inserisci la stima in ore e minuti')
   await picker.getByLabel('Cerca attività').fill('Subtask da pianificare')
@@ -342,6 +504,12 @@ test('ENH-008 lista gerarchica seleziona Story, figlio e Task con riepilogo e co
   await picker.getByLabel('Seleziona Subtask da pianificare').check()
   await picker.getByLabel('Seleziona Task da pianificare').check()
   await expect(picker.locator('.planning-summary')).toContainText('+4 SP; +80 minuti')
+  await picker.getByRole('button', { name: 'Comprimi sezione' }).click()
+  await expect(picker.getByText('3 attività selezionate')).toBeVisible()
+  await picker.getByRole('button', { name: 'Espandi sezione' }).click()
+  await expect(picker.getByLabel('Seleziona Story da pianificare')).toBeChecked()
+  await expect(picker.getByLabel('Seleziona Subtask da pianificare')).toBeChecked()
+  await expect(picker.getByLabel('Seleziona Task da pianificare')).toBeChecked()
   page.once('dialog', dialog => dialog.dismiss())
   await picker.getByRole('button', { name: 'Conferma selezione' }).click()
   expect(state.links.filter(link => ['new-story', 'new-child', 'new-task'].includes(link.activity_id))).toHaveLength(0)
@@ -350,6 +518,25 @@ test('ENH-008 lista gerarchica seleziona Story, figlio e Task con riepilogo e co
   await expect.poll(() => state.links.filter(link => ['new-story', 'new-child', 'new-task'].includes(link.activity_id)).length).toBe(3)
   expect(state.links.filter(link => link.activity_id === 'new-child')).toHaveLength(1)
   await expect(picker.getByText('Esiti della selezione')).toBeVisible()
+})
+
+test('ENH-008 sezione chiusa di default conserva filtro e scelta su Android', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const state = await openBoard(page)
+  state.activities.push({ ...activity, id: 'mobile-task', title: 'Task mobile da pianificare', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 50 })
+  await page.reload()
+  const picker = page.locator('.planning')
+  await expect(picker.getByRole('button', { name: 'Espandi sezione' })).toBeVisible()
+  await expect(picker.getByLabel('Cerca attività')).toBeHidden()
+  await picker.getByRole('button', { name: 'Espandi sezione' }).click()
+  await picker.getByLabel('Cerca attività').fill('mobile')
+  await picker.getByLabel('Seleziona Task mobile da pianificare').check()
+  await picker.getByRole('button', { name: 'Comprimi sezione' }).click()
+  await expect(picker.getByText('1 attività selezionata')).toBeVisible()
+  await picker.getByRole('button', { name: 'Espandi sezione' }).click()
+  await expect(picker.getByLabel('Cerca attività')).toHaveValue('mobile')
+  await expect(picker.getByLabel('Seleziona Task mobile da pianificare')).toBeChecked()
+  expect(state.links.some(link => link.activity_id === 'mobile-task')).toBe(false)
 })
 
 test('ENH-009 scheda aggiunge e rimuove Task con conferma senza cambiare stato', async ({ page }) => {
@@ -383,9 +570,11 @@ test('ENH-008 selezione Story e Subtask offline resta in coda e converge senza d
   state.activities.push(Object.assign({ ...activity, id: 'offline-child', title: 'Figlio offline da pianificare', type: 'subtask', parent_id: 'offline-story',
     estimate_points: null, estimate_minutes: 75, rank: 3072 }, { subtask_rank: 1024 }))
   await page.reload()
+  await page.getByRole('button', { name: 'Espandi sezione' }).click()
   await expect(page.getByLabel('Seleziona Story offline da pianificare')).toBeVisible()
   await context.setOffline(true)
   await page.reload()
+  await page.getByRole('button', { name: 'Espandi sezione' }).click()
   await page.getByRole('button', { name: 'Espandi Subtask di Story offline da pianificare' }).click()
   await page.getByLabel('Seleziona Story offline da pianificare').check()
   await page.getByLabel('Seleziona Figlio offline da pianificare').check()
@@ -404,6 +593,7 @@ test('ENH-008 un conflitto di pianificazione identifica l’attività e richiede
   state.activities.push({ ...activity, id: 'conflict-task', title: 'Task in conflitto', type: 'task', priority: 'high', estimate_points: null, estimate_minutes: 50, rank: 2048 })
   state.injectPlanningConflict = true
   await page.reload()
+  await page.getByRole('button', { name: 'Espandi sezione' }).click()
   await page.getByLabel('Seleziona Task in conflitto').check()
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Conferma selezione' }).click()
@@ -497,6 +687,7 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await expect.poll(() => state.savedPoints).toBe(5)
   await page.getByRole('button', { name: 'Sprint', exact: true }).click()
   const newStoryId = state.activities.find(item => item.title === 'Story da 5 SP')?.id
+  await page.getByRole('button', { name: 'Espandi sezione' }).click()
   await page.getByLabel('Seleziona Story da 5 SP').check()
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Conferma selezione' }).click()
@@ -530,7 +721,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('heading', { name: 'Story salvata offline' })).toBeVisible()
   await expect(page.getByRole('status')).toContainText('1 in attesa')
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.2')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.3')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()

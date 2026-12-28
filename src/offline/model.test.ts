@@ -50,11 +50,16 @@ describe('proiezione locale offline', () => {
     snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
       activity_id: 'a', status: 'in_progress', at: '2026-03-02T10:00:00Z', new_session_id: 'session-a'
     }, 'op-3'))
-    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
-      activity_id: 'b', status: 'in_progress', at: '2026-03-02T10:30:00Z', new_session_id: 'session-b'
-    }, 'op-4'))
+    const switchData = { activity_id: 'b', status: 'in_progress', at: '2026-03-02T10:30:00Z', new_session_id: 'session-b' }
+    const beforeSwitch = JSON.stringify(snapshot)
+    expect(() => applyOperation(snapshot, makeOperation(snapshot, 'transition', switchData, 'unconfirmed'))).toThrow('Conferma prima il cambio')
+    expect(JSON.stringify(snapshot)).toBe(beforeSwitch)
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', { ...switchData, confirmed_switch_from_id: 'a' }, 'op-4'))
     expect(snapshot.activities.filter(item => item.status === 'in_progress').map(item => item.id)).toEqual(['b'])
     expect(snapshot.sessions.find(item => item.id === 'session-a')?.ended_at).toBe('2026-03-02T10:30:00Z')
+    expect(() => applyOperation(snapshot, makeOperation(snapshot, 'transition', {
+      activity_id: 'a', status: 'in_progress', at: '2026-03-02T10:45:00Z', new_session_id: 'stale', confirmed_switch_from_id: 'a'
+    }, 'stale'))).toThrow('è cambiata')
     expect(() => applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'blocked-close'))).toThrow('Ferma le attività In Progress')
     snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
       activity_id: 'b', status: 'todo', at: '2026-03-02T11:00:00Z', new_session_id: null

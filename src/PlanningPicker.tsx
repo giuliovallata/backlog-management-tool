@@ -9,6 +9,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
   refresh: () => Promise<void>; report: (message: string) => void; openActivity: (activity: Activity) => void
 }) {
   const [search, setSearch] = useState('')
+  const [opened, setOpened] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [outcomes, setOutcomes] = useState<Record<string, string>>({})
@@ -100,7 +101,8 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     } catch (cause) { report(cause instanceof Error ? cause.message : 'Aggiornamento della pianificazione non riuscito; controlla la sincronizzazione.') }
     finally { setBusy(false) }
   }
-  return <section className="planning"><h2>Aggiungi dal Product Backlog</h2>
+  return <section className="planning"><header className="planning-header"><div><h2>Aggiungi dal Product Backlog</h2>{selected.size > 0 && <p>{selected.size} {selected.size === 1 ? 'attività selezionata' : 'attività selezionate'}</p>}</div><button type="button" className="secondary" aria-expanded={opened} aria-controls="planning-content" onClick={() => setOpened(value => !value)}>{opened ? 'Comprimi sezione' : 'Espandi sezione'}</button></header>
+    <div id="planning-content" className="planning-content" hidden={!opened}>
     <p>Seleziona Story, Task e Subtask singolarmente. La pianificazione manuale richiede una stima; il Subtask richiede la Story nello stesso Sprint e non aumenta SP o ore dei Task indipendenti.</p>
     <label>Cerca attività<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo o descrizione"/></label>
     <div className="planning-list">{top.length ? top.map(item => row(item)) : <p>Nessuna attività disponibile per questa ricerca.</p>}</div>
@@ -109,5 +111,6 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
       {impact.exceeds && <p className="warning">La selezione supera la capacità dichiarata; servirà conferma.</p>}
       <div className="actions"><button type="button" disabled={busy} onClick={() => void addSelected()}>{busy ? 'Aggiunta…' : 'Conferma selezione'}</button><button type="button" className="secondary" disabled={busy} onClick={() => setSelected(new Set())}>Annulla selezione</button></div></div>}
     {Object.keys(outcomes).length > 0 && <div role="status"><h3>Esiti della selezione</h3><ul>{Object.entries(outcomes).map(([id, outcome]) => <li key={id}>{activities.find(item => item.id === id)?.title ?? id}: {outcome}</li>)}</ul><p>Le aggiunte locali restano soggette alla sincronizzazione; i conflitti sono mostrati separatamente.</p></div>}
+    </div>
   </section>
 }
