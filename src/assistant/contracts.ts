@@ -1,4 +1,4 @@
-import { parseQuarterHours, parseStoryPoints, priorities, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
+import { parseEstimatedDuration, parseStoryPoints, priorities, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
 import type { Snapshot } from '../offline/model'
 import { answerQuery } from './consult'
 import { validateNode, type StrategicNode } from '../strategy'
@@ -63,19 +63,26 @@ function explicitPriority(value: unknown, userText: string, fallback: Priority):
 function estimate(value: unknown, type: ActivityInput['type'], userText: string): { points: number | null; minutes: number | null } {
   if (value === null || value === undefined || value === '') return { points: null, minutes: null }
   const raw = String(value).trim()
-  if (!userText.includes(raw) && !userText.includes(raw.replace('.', ',')) && !userText.includes(raw.replace(',', '.'))) {
-    throw new AssistantOutputError('La stima non è stata dichiarata dall’utente')
-  }
   if (type === 'story') {
+    if (!userText.includes(raw) && !userText.includes(raw.replace('.', ',')) && !userText.includes(raw.replace(',', '.'))) throw new AssistantOutputError('La stima non è stata dichiarata dall’utente')
     if (!/\bSP\b|story points?/i.test(userText)) throw new AssistantOutputError('Specificare esplicitamente gli SP')
     const parsed = parseStoryPoints(raw)
     if (parsed.error) throw new AssistantOutputError(parsed.error)
     return { points: parsed.points, minutes: null }
   }
-  if (!/\bore?\b|\bh\b/i.test(userText)) throw new AssistantOutputError('Specificare esplicitamente le ore')
-  const parsed = parseQuarterHours(raw)
-  if (parsed.error) throw new AssistantOutputError(parsed.error)
-  return { points: null, minutes: parsed.minutes }
+  const phrases = [...userText.matchAll(/\b\d+(?:[,.]\d+)?\s*(?:h|ora|ore)(?:\s+(?:e\s+)?\d+\s*(?:minuto|minuti|min))?\b|\b\d+\s*(?:minuto|minuti|min)\b/gi)]
+    .map(match => match[0])
+  const parsed = parseEstimatedDuration(raw)
+  if (!parsed.error && parsed.minutes !== null && phrases.some(phrase => parseEstimatedDuration(phrase).minutes === parsed.minutes)) {
+    return { points: null, minutes: parsed.minutes }
+  }
+  if (/^\d+(?:[,.]\d{1,2})?$/.test(raw)) {
+    const declared = phrases.filter(phrase => !/^\d+(?:[,.]\d+)?\s*(?:h|ora|ore)\s+(?:e\s+)?\d/.test(phrase) &&
+      Number(/^\d+(?:[,.]\d+)?/.exec(phrase)?.[0].replace(',', '.')) === Number(raw.replace(',', '.')))
+      .map(phrase => parseEstimatedDuration(phrase).minutes).filter((minutes): minutes is number => minutes !== null)
+    if (new Set(declared).size === 1) return { points: null, minutes: declared[0] }
+  }
+  throw new AssistantOutputError('La stima in minuti o ore deve essere dichiarata esplicitamente dall’utente')
 }
 function createInput(raw: unknown, snapshot: Snapshot, userText: string, parentOverride?: string): ActivityInput {
   const value = record(raw)

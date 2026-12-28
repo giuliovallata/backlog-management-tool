@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { OfflineClient, TimeAllocation, TimeChoice } from './offline/client'
 import type { SyncOperation } from './offline/model'
+import type { RequestTransitionConfirmation } from './TransitionConfirmation'
 
 function show(value: unknown): string {
   if (value === null || value === undefined) return '—'
@@ -13,7 +14,7 @@ function customValue(field: string, value: string): unknown {
   return value
 }
 
-function ConflictCard({ op, client, report }: { op: SyncOperation; client: OfflineClient; report: (message: string) => void }) {
+function ConflictCard({ op, client, report, requestTransitionConfirmation }: { op: SyncOperation; client: OfflineClient; report: (message: string) => void; requestTransitionConfirmation: RequestTransitionConfirmation }) {
   const [choices, setChoices] = useState<Record<string, 'local' | 'remote' | 'custom'>>({})
   const [custom, setCustom] = useState<Record<string, string>>({})
   const [allocations, setAllocations] = useState<Record<string, TimeAllocation | ''>>({})
@@ -93,7 +94,20 @@ function ConflictCard({ op, client, report }: { op: SyncOperation; client: Offli
       <p>Le sessioni originali non sono ancora disponibili per una riconciliazione sicura. La modifica resta in attesa; ricarica online per aggiornare i dati.</p>
     </> : <>
       <p>Locale: {show(op.data)}. Remoto: {show(op.conflict?.remote)}. Motivo: {show(op.conflict?.reason)}.</p>
+      {op.kind === 'transition' && <p>Un nuovo tentativo userà lo Sprint attivo {client.confirmedSnapshot().sprints.find(item => item.lifecycle_state === 'active')?.goal || client.confirmedSnapshot().sprints.find(item => item.lifecycle_state === 'active')?.id || 'non disponibile'} e potrebbe includere l’attività. Attività remota In Progress: {client.confirmedSnapshot().activities.find(item => item.status === 'in_progress' && !item.legacy_wip)?.title || 'nessuna'}. Conferma soltanto dopo aver verificato stato, timer e orario originale.</p>}
       <div className="actions"><button disabled={busy} onClick={() => {
+        if (op.kind === 'transition') {
+          const snapshot = client.confirmedSnapshot()
+          const current = snapshot.activities.find(item => item.status === 'in_progress' && item.id !== op.data.activity_id && !item.legacy_wip)
+          const target = snapshot.activities.find(item => item.id === op.data.activity_id)
+          const switching = op.data.status === 'in_progress' && Boolean(current)
+          const message = switching
+            ? `Interrompere il timer di “${current?.title}”, riportarla a To Do e avviare “${target?.title ?? op.data.activity_id}” In Progress? Il server verificherà nuovamente stato e sessioni.`
+            : `Riprova il cambio di stato di “${target?.title ?? op.data.activity_id}” a ${op.data.status} con lo Sprint remoto mostrato? Il server verificherà nuovamente stato e sessioni.`
+          void requestTransitionConfirmation(switching ? 'Conferma cambio attività' : 'Conferma transizione', message)
+            .then(confirmed => { if (confirmed) void run(() => client.resolveGeneric(op.id, 'local', current?.id ?? null)) })
+          return
+        }
         if (window.confirm('Riprova l’operazione locale sullo stato remoto aggiornato?')) void run(() => client.resolveGeneric(op.id, 'local'))
       }}>Mantieni locale</button><button disabled={busy} onClick={() => {
         if (window.confirm('Conservare il valore remoto? La decisione sarà registrata.')) void run(() => client.resolveGeneric(op.id, 'remote'))
@@ -102,12 +116,12 @@ function ConflictCard({ op, client, report }: { op: SyncOperation; client: Offli
   </article>
 }
 
-export default function ConflictPanel({ client, report }: { client: OfflineClient; report: (message: string) => void }) {
+export default function ConflictPanel({ client, report, requestTransitionConfirmation }: { client: OfflineClient; report: (message: string) => void; requestTransitionConfirmation: RequestTransitionConfirmation }) {
   const conflicts = client.conflicts()
   if (!conflicts.length) return null
   return <section className="conflicts" aria-label="Conflitti di sincronizzazione">
     <h2>Conflitti da risolvere ({conflicts.length})</h2>
     <p>Le altre operazioni indipendenti possono continuare a sincronizzarsi. Puoi rinviare la decisione senza perdere la modifica locale.</p>
-    {conflicts.map(op => <ConflictCard key={op.id} op={op} client={client} report={report}/>)}
+    {conflicts.map(op => <ConflictCard key={op.id} op={op} client={client} report={report} requestTransitionConfirmation={requestTransitionConfirmation}/>)}
   </section>
 }

@@ -1,4 +1,4 @@
-import { priorityLabels, sortActivities } from '../domain'
+import { formatEstimateMinutes, priorityLabels, sortActivities } from '../domain'
 import type { Snapshot } from '../offline/model'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState } from '../sprint'
 import { krProgress, objectiveProgress } from '../strategy'
@@ -89,12 +89,12 @@ export function answerQuery(topic: string, snapshot: Snapshot, activityId?: stri
     const item = visible.find(candidate => candidate.id === activityId)
     if (!item) return 'Attività non disponibile: indica quale attività intendi.'
     const sessions = snapshot.sessions.filter(session => session.activity_id === item.id)
-    return `${item.title}: ${priorityLabels[item.priority]}, ${item.status}, ${sessions.length} sessioni, ${formatDuration(sessions.reduce((sum, session) => sum + sessionSeconds(session), 0))} di tempo diretto.`
+    return `${item.title}: ${priorityLabels[item.priority]}, ${item.status}, stima ${item.type === 'story' ? item.estimate_points === null ? 'non disponibile' : `${item.estimate_points} SP` : item.estimate_minutes === null ? 'non disponibile' : formatEstimateMinutes(item.estimate_minutes)}, ${sessions.length} sessioni, ${formatDuration(sessions.reduce((sum, session) => sum + sessionSeconds(session), 0))} di tempo diretto.`
   }
   if (topic === 'capacity' || topic === 'overview') {
     if (!active) return 'Nessuno Sprint attivo. Il backlog contiene ' + visible.length + ' attività.'
     const metrics = sprintMetrics(active, entriesForSprint(active, snapshot.links, snapshot.activities), snapshot.sessions)
-    return `Sprint ${active.starts_on}–${active.ends_on}${active.goal ? `, ${active.goal}` : ''}. Ore dichiarate: ${active.capacity_minutes / 60}; ore effettive: ${(metrics.actual_seconds / 3600).toFixed(2).replace('.', ',')}; ore residue: ${Math.max(0, (active.capacity_minutes * 60 - metrics.actual_seconds) / 3600).toFixed(2).replace('.', ',')}. Task indipendenti stimati: ${metrics.independent_task_estimate_minutes / 60} ore. Capacità SP: ${metrics.capacity_sp}; SP pianificati: ${metrics.planned_sp}; SP completati: ${metrics.completed_sp}. Attività completate: ${metrics.completed_count}/${metrics.total_count}.`
+    return `Sprint ${active.starts_on}–${active.ends_on}${active.goal ? `, ${active.goal}` : ''}. Ore dichiarate: ${active.capacity_minutes / 60}; ore effettive: ${(metrics.actual_seconds / 3600).toFixed(2).replace('.', ',')}; ore residue: ${Math.max(0, (active.capacity_minutes * 60 - metrics.actual_seconds) / 3600).toFixed(2).replace('.', ',')}. Task indipendenti stimati: ${formatEstimateMinutes(metrics.independent_task_estimate_minutes)}. Capacità SP: ${metrics.capacity_sp}; SP pianificati: ${metrics.planned_sp}; SP completati: ${metrics.completed_sp}. Attività completate: ${metrics.completed_count}/${metrics.total_count}.`
   }
   throw new Error('Argomento di consultazione non valido')
 }
