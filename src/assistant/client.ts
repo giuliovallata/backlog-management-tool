@@ -1,5 +1,6 @@
 import { offlineClient, supabase } from '../api'
 import type { AssistantTurn, ChatLine, UsageStatus } from './contracts'
+import type { RefinementAdvice } from './refinement'
 
 async function token(): Promise<string> {
   if (!supabase) throw new Error('Accesso non disponibile')
@@ -21,6 +22,15 @@ export async function askAssistant(text: string, history: ChatLine[], signal?: A
     authorization:`Bearer ${await token()}`,'content-type':'application/json'
   }, body:JSON.stringify({ text,history }), signal, cache:'no-store' })
   return (await result<{ turn: AssistantTurn }>(response)).turn
+}
+export async function askRefinement(activityId: string): Promise<RefinementAdvice> {
+  if (!navigator.onLine) throw new Error('Refinement assistito non disponibile offline')
+  await offlineClient?.sync()
+  if (offlineClient?.status().phase !== 'online') throw new Error('Sincronizza prima di usare il Refinement assistito')
+  const response = await fetch('/api/refine', { method:'POST', headers: {
+    authorization:`Bearer ${await token()}`,'content-type':'application/json'
+  }, body:JSON.stringify({ activityId }), cache:'no-store' })
+  return result<RefinementAdvice>(response)
 }
 export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
   if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')

@@ -170,4 +170,31 @@ apply_sql_file increment02legacy supabase/migrations/20260101000010_daily_focus.
 apply_sql_file increment02test supabase/migrations/20260101000011_confirm_wip_switch.sql
 apply_sql_file increment02test supabase/tests/bug_009.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000011_confirm_wip_switch.sql
+apply_sql_file increment02legacy supabase/tests/increment_09_upgrade_before.sql
+apply_sql_file increment02test supabase/migrations/20260101000012_refinement_ready.sql
+apply_sql_file increment02test supabase/tests/increment_09.sql
+apply_sql_file increment02test supabase/tests/increment_09_concurrency_fixture.sql
+docker exec -e PGAPPNAME=increment09_refinement_update "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',false); begin; update public.activities set description='No longer Ready' where id='30000000-0000-0000-0000-000000000191'; select pg_sleep(2); commit;" > "$output_a" &
+first_pid=$!
+for attempt in $(seq 1 60); do
+  updating="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+    "select count(*) from pg_stat_activity where application_name='increment09_refinement_update' and wait_event='PgSleep';")"
+  if [ "$updating" = 1 ]; then break; fi
+  if [ "$attempt" -eq 60 ]; then echo 'Aggiornamento concorrente non avviato' >&2; exit 1; fi
+  sleep 0.05
+done
+if docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',false); select public.add_sprint_activity('20000000-0000-0000-0000-000000000191','30000000-0000-0000-0000-000000000191');" > "$output_b" 2>&1; then
+  echo 'Inserimento concorrente di Story non più Ready accettato' >&2; exit 1
+fi
+wait "$first_pid"
+if ! grep -q 'Story da rifinire' "$output_b"; then
+  echo 'Rifiuto concorrente privo del motivo Ready' >&2; exit 1
+fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.sprint_activities where activity_id='30000000-0000-0000-0000-000000000191'),(select description from public.activities where id='30000000-0000-0000-0000-000000000191');")"
+if [ "$counts" != '0|No longer Ready' ]; then echo "Concorrenza Refinement/Sprint non valida: $counts" >&2; exit 1; fi
+apply_sql_file increment02legacy supabase/migrations/20260101000012_refinement_ready.sql
+apply_sql_file increment02legacy supabase/tests/increment_09_upgrade_after.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

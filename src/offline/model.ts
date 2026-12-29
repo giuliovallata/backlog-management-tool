@@ -1,6 +1,7 @@
 import { orderedChildren, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
 import { entriesForSprint, sprintMetrics, sprintState, type Sprint, type SprintActivity, type SprintInput, type TimeSession } from '../sprint'
 import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot } from '../strategy'
+import { readyIssue } from '../readiness'
 
 export type Snapshot = {
   activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot
@@ -271,6 +272,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     const existing = next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.id)
     if (op.kind === 'sprint_add' || op.kind === 'sprint_add_draft') {
       if (existing) return next
+      if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
       if (activity.archived_at || (activity.type === 'story' ? activity.estimate_points === null : activity.estimate_minutes === null)) throw new Error('Stima necessaria per pianificare')
       if (activity.type === 'subtask' && !next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.parent_id)) throw new Error('Aggiungi prima la User Story')
       next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
@@ -284,6 +286,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     const sprint = requireSprint(next, String(data.sprint_id))
     const activity = requireActivity(next, String(data.activity_id))
     if (sprintState(sprint) !== 'active' || activity.status !== 'in_progress' || activity.archived_at || next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.id)) throw new Error('Inclusione non disponibile')
+    if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
     next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
     Object.assign(sprint, nextVersion(sprint), { updated_at: now })
   } else if (op.kind === 'sprint_activate_draft') {
@@ -300,6 +303,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (!active) throw new Error('Crea o attiva uno Sprint prima di cambiare stato')
     if (data.include_sprint_id) {
       if (data.include_sprint_id !== active.id || plannedSprint(next, activity.id)) throw new Error('Appartenenza Sprint cambiata')
+      if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
       next.links.push({ sprint_id: active.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
       Object.assign(active, nextVersion(active), { updated_at: now })
     } else if (!plannedSprint(next, activity.id)) throw new Error('Conferma prima l’inclusione nello Sprint')

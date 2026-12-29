@@ -9,6 +9,7 @@ import type { SyncStatus } from './offline/client'
 import type { RequestTransitionConfirmation } from './TransitionConfirmation'
 import type { StrategySnapshot } from './strategy'
 import StrategicLabels from './StrategicLabels'
+import { readyIssue } from './readiness'
 
 function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -82,6 +83,7 @@ function KanbanCard({ entry, activity, entries, sessions, activities, strategy, 
       <span className="kanban-title">{entry.title}</span>
       {entry.parent_id && <span className="kanban-parent">↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</span>}
       {activity && <StrategicLabels activity={activity} strategy={strategy}/>}
+      {activity?.type === 'story' && readyIssue(activity) && <span className="warning">Story già nello Sprint, ora Da rifinire. Il collegamento resta valido.</span>}
       <KanbanTime entry={entry} sessions={sessions} activities={activities} now={now}/>
     </button>
     {!closed && activity && <>

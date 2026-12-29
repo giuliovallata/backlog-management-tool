@@ -87,3 +87,9 @@ Come utente voglio rifinire anche senza connessione.
 
 ## Fuori perimetro
 Review/carryover, Planning assistito, Retrospective, previsione storica, promemoria, storico delle sessioni di Refinement e altre funzionalità future. Nessun servizio a pagamento attivato o chiamata AI reale durante lo sviluppo. Non modificare main direttamente e non effettuare merge.
+
+## Decisioni tecniche di implementazione
+- Gli Acceptance Criteria restano nel campo `activities.description`, dopo l'intestazione esistente `Acceptance Criteria:` o `Criteri di accettazione:`; il Refinement li presenta come righe singole. Non si aggiunge una colonna, e le Story della baseline rimangono leggibili.
+- Il controllo Ready è calcolato da descrizione, AC e SP in TypeScript e PostgreSQL. Una nuova migrazione `00012` aggiunge un trigger di inserimento su `sprint_activities`; il lock della riga attività serializza modifica del Refinement e inserimento. Nessun link preesistente viene modificato.
+- Il salvataggio Story/Subtask usa la coda idempotente e il controllo versione già esistenti. Le operazioni locali sono sequenziali e l'interfaccia espone l'esito parziale se una fallisce; non introduce una nuova transazione multiattività che altererebbe il protocollo offline.
+- La Pages Function AI riusa autenticazione, allowlist e budget testuale. Il parser server accetta soltanto descrizione, criteri, Subtask e avvisi, senza campi o testo di stima. Le proposte non scrivono dati finché l'utente non salva la bozza.

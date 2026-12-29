@@ -1,6 +1,6 @@
 # Backlog Management Tool
 
-Incrementi 1–6 del backlog personale. Include accesso Supabase, Product Backlog, Sprint settimanali, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
+Incrementi 1–9 del backlog personale. Include accesso Supabase, Product Backlog e Refinement, Sprint settimanali, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
 
 ## Requisiti
 
@@ -14,7 +14,7 @@ I test automatici simulano tutte le API AI; non richiedono credito OpenAI, Cloud
 ## Database e account
 
 1. Crea un progetto Supabase o avvia Supabase localmente. Disabilita le nuove registrazioni pubbliche nelle impostazioni di Auth prima di usare l'app.
-2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6 e `20260101000011_confirm_wip_switch.sql` la protezione BUG-009. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR applica `00011` solo a un PostgreSQL locale di prova. Nessuna migrazione remota è stata eseguita.**
+2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6, `00011` la protezione BUG-009 e `20260101000012_refinement_ready.sql` il vincolo Ready dell'Incremento 9. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR la `00012` viene applicata soltanto a database locali isolati; nessuna migrazione remota viene eseguita.**
 3. Crea o invita un utente da **Authentication → Users**. Copia il suo UUID, quindi esegui nel SQL Editor amministrativo `insert into public.authorized_users(user_id) values ('UUID_UTENTE');`. Inserisci solo gli account autorizzati. Non mettere UUID personali nei file versionati.
 4. Copia `.env.example` in `.env.local` e imposta URL del progetto e chiave **publishable/anon** dalla console Supabase. Non usare mai la chiave service role nel browser.
 
@@ -29,7 +29,7 @@ npm ci
 npm run dev
 ```
 
-Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–6; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
+Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–9; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
 
 ```bash
 npm run lint
@@ -218,3 +218,32 @@ Non sono richieste migrazioni database, modifiche IndexedDB, nuove variabili d'a
 La sostituzione reale del Service Worker, Android fisico, RLS sul progetto Supabase Preview e concorrenza fra dispositivi restano verifiche manuali prima dell'approvazione del Product Owner. Nessuna migrazione o modifica alla produzione è prevista.
 
 Verifiche locali della 0.1.6: `npm run lint`, `npm run typecheck`, `npm test` (**81/81**), `npm run test:db` (migrazioni esistenti, permessi, RLS, upgrade legacy e concorrenza), `CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e` (**58/58**, API simulate), `npm run build` (PWA) e `wrangler pages functions build` (compilazione locale) superati. I test includono selezione KR corrente e storico separato, label per ID KR con più risultati dello stesso Objective, ereditarietà Subtask, interazione Android, rimozione, selezione multipla e sincronizzazione offline senza duplicati. Nessuna chiamata AI a pagamento o migrazione remota è stata eseguita.
+
+## Incremento 9: Product Backlog Refinement (Issue #24)
+
+La versione **0.1.7** aggiunge **Refinement** dentro il Product Backlog. La lista include User Story non Done e non archiviate, ordinate come nel Backlog e filtrabili per Tutte, Ready e Da rifinire. Nella stessa schermata puoi modificare titolo, descrizione, singoli Acceptance Criteria e SP; creare, modificare, rimuovere e riordinare i Subtask con stime manuali facoltative. Ogni modifica resta nella bozza fino a **Salva Refinement** e alla conferma. Cambiare Story, uscire o aggiornare la PWA con bozza non salvata richiede una decisione esplicita. Un errore di salvataggio segnala le operazioni locali già riuscite e lascia aperta la bozza. Il riepilogo della sessione conta Story distinte salvate, passate a Ready e ancora Ready, e Story ancora da rifinire; non crea uno storico dedicato.
+
+**Ready** è calcolato, non modificabile direttamente: richiede una descrizione non vuota, almeno un Acceptance Criterion non vuoto e SP valido (positivo, massimo due decimali, fino a 99999,99). I criteri sono memorizzati nella descrizione esistente dopo `Acceptance Criteria:` o `Criteri di accettazione:`, uno per riga. La UI mostra i requisiti mancanti e l'indicatore anche nel Backlog. Nessun Subtask né stima oraria è richiesto. Per una Story non Ready ogni **nuova** associazione a uno Sprint viene rifiutata, anche tramite transizione con inclusione, Daily Focus, AI, replay offline e API. Task e Subtask seguono le regole di pianificazione già approvate. Associazioni Story/Sprint precedenti alla migrazione restano intatte, con avviso se la Story non è più Ready; rimuoverle e reinserirle costituisce una nuova associazione.
+
+Il pulsante AI del Refinement usa la Pages Function `/api/refine`. Invia al modello solo la Story autorizzata, i suoi AC/Subtask e i KR/Objective collegati, con la stessa autenticazione, allowlist, prenotazione atomica e contabilizzazione del budget testuale. Il server accetta soltanto proposte strutturate di descrizione, criterio o Subtask e segnalazioni di ambiguità; rifiuta campi e testo che assegnano stime. Le proposte sono modificabili, accettabili o rifiutabili singolarmente e aggiornano **solo la bozza**. Gli SP e i tempi restano sempre manuali. Offline l'AI è disabilitata con un messaggio; il Refinement manuale salva nella coda IndexedDB esistente e riprende la sincronizzazione alla riconnessione. Nessuna chiamata AI reale fa parte dei test.
+
+La migrazione additiva `00012` crea un predicato Ready privato e un trigger `BEFORE INSERT` su `sprint_activities`. Il trigger blocca la riga dell'attività, verifica proprietario e Ready e fa fallire nella stessa transazione RPC, replay e cambio di stato con inclusione; non aggiorna le associazioni già presenti. Le funzioni di controllo non sono eseguibili direttamente da `authenticated` o `anon`. Il formato AC nella descrizione conserva la compatibilità con i dati preesistenti e non richiede una nuova colonna o una modifica IndexedDB. Un'operazione accodata prima dell'upgrade, se la Story non è Ready al replay, deve mostrare il conflitto; occorre completare e sincronizzare il Refinement, quindi riprovare l'inserimento. Non applicare la migrazione su produzione durante la validazione della PR.
+
+### Upgrade e ripristino in ambiente isolato
+
+1. Prepara un backup completo della baseline 0.1.6 in un progetto o database **isolato**: schema, dati, versioni delle migrazioni, attività, Sprint, associazioni, sessioni, ricevute offline e audit. Annota il numero di righe e le policy. Non usare dati di produzione nei test automatici.
+2. Ripristina la copia in un secondo database di prova e applica solo `20260101000012_refinement_ready.sql` dopo `00011`. Controlla che Story non Ready già associate, sessioni e metriche storiche siano invariate; prova una nuova associazione non Ready e una Ready. `npm run test:db` esegue un upgrade equivalente su PostgreSQL 16 effimero, oltre a RLS, RPC e concorrenza.
+3. In caso di errore nell'upgrade isolato, interrompi i client di prova e ripristina il backup completo, poi verifica conteggi, policy e ricevute. Non eseguire un rollback parziale mentre esistono code pendenti.
+
+### Checklist unica di validazione in Preview isolata
+
+1. Dopo un deployment Preview autorizzato e la migrazione `00012` sul **solo database Preview isolato**, verifica **Informazioni sull’app → Versione 0.1.7** su desktop e Android reali. Con la PWA 0.1.6 accoda un Refinement offline, installa l'aggiornamento e controlla che bozza salvata, coda e sincronizzazione convergano una sola volta.
+2. Nel Product Backlog apri Refinement, verifica accesso e filtri, priorità/rank e label KR. Seleziona una Story incompleta, modifica descrizione, AC, SP e Subtask, riordinali; annulla un salvataggio, poi confermalo. Cambia Story o esci con bozza non salvata e verifica l'avviso. Controlla i conteggi della sessione, senza duplicati dopo un secondo salvataggio.
+3. Prova Story senza descrizione, senza AC e senza SP; verifica i tre motivi, il passaggio a Ready e il ritorno a Da rifinire dopo la rimozione di un requisito. Verifica che Task/Subtask non ricevano il vincolo Ready e che una Story già associata resti nello Sprint con avviso anche se perde Ready.
+4. Prova a inserire una Story non Ready da selezione singola/multipla, scheda attività, cambio stato con inclusione, Daily Focus e assistente; nessuna operazione deve lasciare link, cambi di stato, timer o ricevute. Riprova dopo Refinement salvato. Su due dispositivi fai perdere Ready alla Story tra preparazione e replay: deve apparire un conflitto esplicito, senza retry infinito; completa la Story e riprova. Ripeti offline e su Android.
+5. Verifica manualmente RLS su Supabase Preview con proprietario autorizzato, un secondo utente autorizzato e uno fuori allowlist. Controlla tentativo diretto di nuova associazione non Ready, isolamento dei dati e conservazione dei link storici. Le prove SQL locali non sostituiscono PostgREST reale.
+6. Se l'AI è stata **separatamente autorizzata** in Preview, prova suggerimenti individuali e rifiuto, editing e accettazione in bozza, annullamento senza scritture, stime escluse, risposta non valida e budget esaurito. Conferma che offline la chiamata è disabilitata. Questa checklist non autorizza chiamate a pagamento durante lo sviluppo.
+
+L'approvazione del Product Owner, Android fisico, due dispositivi reali, backup/ripristino Preview e provider AI reale restano verifiche manuali. I test locali usano esclusivamente API simulate e un database isolato.
+
+Verifiche locali della 0.1.7: lint e typecheck superati; **89/89 unit test**, `npm run test:db` superato su PostgreSQL 16 effimero con RLS/RPC, upgrade legacy, rifiuto di insert/update non Ready e concorrenza Refinement/Sprint; **62/62 E2E** con `CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e -- --workers=1` e API simulate; build PWA e Pages Functions superate. Nessuna migrazione remota né chiamata AI a pagamento è stata eseguita.

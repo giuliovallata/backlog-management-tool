@@ -4,7 +4,7 @@ const userId = '00000000-0000-0000-0000-000000000041'
 const user = { id: userId, email: 'owner@example.test', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' }
 const token = `${Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.signature`
 const sprint = { id: 's', owner_id: userId, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: 'Obiettivo settimanale', capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', sync_version: 1, lifecycle_state: 'active' as 'active' | 'draft' | 'closed' }
-const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: '', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1 }
+const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: 'Risultato chiaro\nAcceptance Criteria:\n- Risultato verificato', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1 }
 const links = [{ sprint_id: 's', activity_id: 'a', owner_id: userId, added_at: '', closed_snapshot: null }]
 
 async function openBoard(page: Page, withSprint = true) {
@@ -716,7 +716,8 @@ test('ENH-008 lista gerarchica seleziona Story, figlio e Task con riepilogo e co
   await picker.getByLabel('Cerca attività').fill('')
   await expect(picker.getByLabel('Seleziona Subtask da pianificare')).toHaveCount(0)
   await picker.getByRole('button', { name: 'Espandi Subtask di Story da pianificare' }).click()
-  await picker.locator('.planning-item').filter({ hasText: 'Story da pianificare' }).first().getByText(/Dettagli/).click()
+  await picker.locator('.planning-item').filter({ hasText: 'Story da pianificare' }).first()
+    .locator(':scope > .planning-item-main > details > summary').click()
   await expect(picker.getByText('Risultato verificabile')).toBeVisible()
   await picker.getByLabel('Seleziona Story da pianificare').check()
   await picker.getByLabel('Seleziona Subtask da pianificare').check()
@@ -784,7 +785,8 @@ test('ENH-009 scheda aggiunge e rimuove Task con conferma senza cambiare stato',
 
 test('ENH-008 selezione Story e Subtask offline resta in coda e converge senza duplicati', async ({ page, context }) => {
   const state = await openBoard(page)
-  state.activities.push({ ...activity, id: 'offline-story', title: 'Story offline da pianificare', estimate_points: 2, rank: 2048 })
+  state.activities.push({ ...activity, id: 'offline-story', title: 'Story offline da pianificare',
+    description: 'Risultato offline\nAcceptance Criteria:\n- Risultato verificato', estimate_points: 2, rank: 2048 })
   state.activities.push(Object.assign({ ...activity, id: 'offline-child', title: 'Figlio offline da pianificare', type: 'subtask', parent_id: 'offline-story',
     estimate_points: null, estimate_minutes: 75, rank: 3072 }, { subtask_rank: 1024 }))
   await page.reload()
@@ -895,6 +897,7 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await page.getByRole('button', { name: /Nuova attività/ }).click()
   await page.getByLabel('Titolo *').fill('Story da 5 SP')
+  await page.getByLabel('Descrizione').fill('Risultato misurabile\nAcceptance Criteria:\n- Risultato verificato')
   const points = page.getByLabel('Stima (SP)')
   await points.fill('5')
   await points.hover()
@@ -942,7 +945,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.6')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.7')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
