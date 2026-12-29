@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { automaticValue, inheritedLinks, krProgress, objectiveProgress, validateNode, type StrategicLink, type StrategicNode } from './strategy'
+import { automaticValue, inheritedLinks, krProgress, linkedObjectives, objectiveProgress, validateNode, type StrategicLink, type StrategicNode } from './strategy'
 import { applyOperation, emptySnapshot, makeOperation } from './offline/model'
 import type { Activity } from './domain'
 const owner='00000000-0000-0000-0000-000000000001'
@@ -40,6 +40,20 @@ describe('strategia e OKR',()=>{
     expect(automaticValue(kr,[link],[story,subtask],[session],false)).toBeNull()
     expect(automaticValue({...kr,auto_metric:'done_count'},[link],[story,subtask],[],true)).toBe(2)
     expect(automaticValue({...kr,auto_metric:'done_count'},[link],[{...story,status_changed_at:'2026-01-01T00:00:00Z'},subtask],[],true)).toBe(1)
+  })
+  it('mostra Objective trimestrali unici tramite KR attivi, anche per i Subtask',()=>{
+    const secondObjective={...objective,id:'o2',title:'Secondo trimestre',quarter:2}
+    const secondKr={...kr,id:'k2',parent_id:'o2',quarter:2}
+    const anotherKr={...kr,id:'k3'}
+    const strategy={nodes:[base,annual,objective,secondObjective,kr,anotherKr,secondKr],
+      strategicLinks:[link,{...link,id:'l2',kr_id:'k3'},
+        {...link,id:'l3',kr_id:'k2'}, {...link,id:'removed',kr_id:'k2',removed_at:'2026-02-01T00:00:00Z'}],
+      strategicUpdates:[]}
+    expect(linkedObjectives(story,strategy).map(node=>node.id)).toEqual(['o','o2'])
+    expect(linkedObjectives(subtask,strategy).map(node=>node.id)).toEqual(['o','o2'])
+    expect(linkedObjectives({...story,id:'unlinked'},strategy)).toEqual([])
+    expect(linkedObjectives(story,{...strategy,nodes:strategy.nodes.map(node=>node.id==='o' ? {...node,archived_at:'2026-02-01'} : node)}).map(node=>node.id)).toEqual(['o2'])
+    expect(linkedObjectives(story,{...strategy,strategicLinks:strategy.strategicLinks.map(item=>({...item,removed_at:'2026-02-01'}))})).toEqual([])
   })
   it('conserva storico e blocca archivio con discendenti attivi nella proiezione offline',()=>{
     let snapshot=emptySnapshot(); snapshot.activities=[story]; snapshot.strategy={nodes:[base,{...annual,metric:'Risultati',unit:'numero',baseline:0,target:10},objective,kr],strategicLinks:[],strategicUpdates:[]}

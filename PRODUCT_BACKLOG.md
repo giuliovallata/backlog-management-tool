@@ -20,6 +20,7 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 | ENH-009 | Gestire l'appartenenza allo Sprint dalla scheda attività (Issue #16) | 6 |
 | BUG-008 | Conservare le durate indicative per attività nell'intera ricerca Daily Focus (Issue #17) | 6 |
 | BUG-009 | Confermare sempre il cambio dell'attività In Progress (Issue #18) | 6 |
+| ENH-010 / US09 | Rendere compatte le schede Sprint e Product Backlog, trascinare la Kanban e mostrare gli Objective collegati (Issue #19) | 7 |
 
 ## Requisiti trasversali e successivi
 - Backlog unico: Highest, High, Medium, Low, None; ordinamento esplicito anche a parità di priorità. User Story in SP, Task e Subtask in ore e minuti interi senza arrotondamento ai quarti d'ora; stima facoltativa all'inserimento, necessaria per pianificare manualmente. La transizione di stato ENH-001 può includere attività senza stima previa conferma, senza inventarne una. Acceptance Criteria verificabili, collegamenti opzionali agli OKR, Subtask associati alla User Story.
@@ -35,4 +36,4 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 - Notifiche solo per eventi importanti; dashboard analisi e storico. Backup/esportazione da dettagliare.
 
 ## Stato e pianificazione
-Incrementi 1–5 approvati, rilasciati e validati in produzione; Incremento 6 autorizzato per lo sviluppo sul branch dedicato con specifica INCREMENT_06.md. Gli incrementi successivi restano proposte da validare: 7 Sprint Planning assistito, 8 Sprint Review/carryover, 9 Retrospective, 10 ricorrenze/notifiche/analytics.
+Baseline degli Incrementi 1–6: versione 0.1.3 su `main`. Incremento 7 User Experience (ENH-010) autorizzato dalla Issue #19, specificato in INCREMENT_07.md e sviluppato su `increment-07` come versione 0.1.4. Sprint Planning assistito, Review/carryover, Retrospective e ricorrenze/notifiche/analytics restano proposte successive da validare.

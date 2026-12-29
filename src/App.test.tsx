@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 
@@ -127,18 +127,19 @@ describe('accesso e creazione', () => {
     expect(await screen.findByText('Prima')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Sposta giù Prima' }))
     await waitFor(() => expect(reorder).toHaveBeenCalledWith('high', ['b', 'a']))
-    fireEvent.click(screen.getAllByRole('button', { name: 'Apri' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Apri dettaglio Prima' }))
     fireEvent.change(screen.getByLabelText('Titolo *'), { target: { value: 'Prima aggiornata' } })
     fireEvent.change(screen.getByLabelText('Stato'), { target: { value: 'in_progress' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
     await waitFor(() => expect(transition).toHaveBeenCalledWith('a', 'in_progress'))
     await waitFor(() => expect(save).toHaveBeenCalledWith(expect.objectContaining({ title: 'Prima aggiornata', estimate_minutes: 61 }), fakeUser.id, 'a'))
-    fireEvent.click(screen.getAllByRole('button', { name: 'Archivia' })[0])
+    fireEvent.click(screen.getByRole('button', { name: 'Apri dettaglio Prima' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Archivia attività' }))
     await waitFor(() => expect(remove).toHaveBeenCalledWith('a'))
     expect(window.confirm).toHaveBeenCalled()
     vi.restoreAllMocks()
   })
-  it('inoltra le transizioni Kanban al server e conferma il cambio WIP', async () => {
+  it('mantiene il cambio stato accessibile dal dettaglio e conferma il cambio WIP', async () => {
     const item = { id: 'a', owner_id: fakeUser.id, title: 'Task attivo', description: '', type: 'task', parent_id: null, priority: 'high', rank: 1024, status: 'todo', estimate_points: null, estimate_minutes: 60, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '' }
     list.mockResolvedValue([item])
     sprintList.mockResolvedValue([{ id: 's', owner_id: fakeUser.id, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: null, capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '' }])
@@ -150,14 +151,16 @@ describe('accesso e creazione', () => {
     fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
-    fireEvent.change(await screen.findByLabelText('Stato Task attivo'), { target: { value: 'in_progress' } })
+    fireEvent.click(await screen.findByRole('button', { name: 'Apri dettaglio Task attivo' }))
+    fireEvent.change(screen.getByLabelText('Stato'), { target: { value: 'in_progress' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
     const prompt = await screen.findByRole('alertdialog', { name: 'Conferma cambio attività' })
     expect(prompt).toHaveTextContent('Altro task')
     expect(prompt).toHaveTextContent('Task attivo')
-    fireEvent.click(screen.getByRole('button', { name: 'Annulla' }))
-    await waitFor(() => expect(screen.getByLabelText('Stato Task attivo')).toHaveValue('todo'))
+    fireEvent.click(within(prompt).getByRole('button', { name: 'Annulla' }))
+    await waitFor(() => expect(screen.getByLabelText('Stato')).toHaveValue('in_progress'))
     expect(transition).toHaveBeenCalledTimes(1)
-    fireEvent.change(screen.getByLabelText('Stato Task attivo'), { target: { value: 'in_progress' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salva' }))
     await screen.findByRole('alertdialog', { name: 'Conferma cambio attività' })
     fireEvent.click(screen.getByRole('button', { name: 'Conferma cambio' }))
     await waitFor(() => expect(transition).toHaveBeenNthCalledWith(3, 'a', 'in_progress', true, 'other', false, null))
@@ -184,7 +187,7 @@ describe('accesso e creazione', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Product Backlog' }))
     expect(await screen.findByText('Task fuori Sprint')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Apri' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apri dettaglio Task fuori Sprint' }))
     expect(screen.getByText('Tempo diretto 1:00:00')).toBeInTheDocument()
     expect(screen.getByText('Sessioni precedenti (1)')).toBeInTheDocument()
   })
