@@ -104,3 +104,37 @@
 .kanban-status-menu button{padding:.45rem .6rem;background:white;color:#142033;text-align:left;font-size:.85rem}
 .kanban-status-menu button:hover:not(:disabled){background:#eff6ff;filter:none}
 @media(max-width:700px){.card-row{align-items:flex-start}.card-actions{width:auto;border:0;padding:0;flex-shrink:0}.kanban-column{min-height:7rem}}
+
+/* Incremento 8: collegamenti strategici e schede coerenti con il Backlog. */
+.strategy-node{grid-template-columns:auto minmax(0,1fr);padding:.45rem .65rem;align-items:stretch}
+.strategy-toggle{align-self:start;min-width:2.5rem;min-height:2.5rem}
+.strategy-node-open{display:grid;gap:.22rem;width:100%;min-width:0;padding:.5rem .65rem;text-align:left;background:transparent;color:#142033;font-weight:400}
+.strategy-node-open:hover:not(:disabled){background:#f1f5f9;filter:none}
+.strategy-node-open:focus-visible,.strategy-toggle:focus-visible,.activity-kr-option:focus-within,.strategy-activity-card input:focus-visible{outline:3px solid #2563eb;outline-offset:2px}
+.strategy-title{font-size:1.04rem;font-weight:750;line-height:1.28;overflow-wrap:anywhere}
+.strategy-node-open p{margin:0}
+.activity-strategy-links,.activity-kr-picker,.strategy-activity-picker{display:grid;gap:.65rem;min-width:0}
+.activity-strategy-links{padding:.6rem 0;border-top:1px solid #e2e8f0}
+.activity-strategy-links h3{font-weight:750}
+.activity-strategy-links p,.strategy-activity-picker p{font-size:.84rem;color:#475569}
+.activity-strategy-links ul{padding-left:1.2rem}
+.activity-strategy-links li{margin:.35rem 0;overflow-wrap:anywhere}
+.activity-strategy-links summary,.strategy-activity-children summary{cursor:pointer}
+.activity-kr-list,.strategy-activity-list{display:grid;gap:.45rem;max-height:18rem;overflow:auto;padding:.2rem}
+.activity-kr-option{display:flex;align-items:center;gap:.65rem;padding:.6rem .7rem;border:1px solid #dce3ed;border-radius:9px;background:#fff}
+.activity-kr-option input,.strategy-activity-card input[type=checkbox]{width:auto;min-width:1.2rem;min-height:1.2rem}
+.activity-kr-option small{color:#64748b}
+.strategy-activity-picker{padding:.6rem 0}
+.strategy-activity-list{max-height:23rem}
+.strategy-activity-card{border:1px solid #dce3ed;border-radius:10px;background:#fff}
+.strategy-activity-main{padding:.65rem .75rem}
+.strategy-activity-main label{display:flex;align-items:center;gap:.6rem}
+.strategy-activity-main p{margin:.3rem 0}
+.strategy-activity-main details{margin-top:.35rem}
+.strategy-activity-main h4{margin-top:.35rem;font-weight:700}
+.strategy-activity-children{padding:0 .7rem .6rem}
+.strategy-activity-children>div{display:grid;gap:.4rem;padding:.4rem 0 0 .6rem;border-left:2px solid #cbd5e1}
+.strategy-activity-child{background:#f8fafc}
+.strategy-selection-summary{padding:.65rem;background:#eff6ff;border-radius:9px}
+.strategy-selection-summary .actions,.activity-kr-picker .actions{flex-wrap:wrap}
+@media(max-width:650px){.strategy-node{grid-template-columns:auto minmax(0,1fr)}.strategy-node-open{width:100%;justify-self:stretch}.activity-kr-option{align-items:flex-start}}

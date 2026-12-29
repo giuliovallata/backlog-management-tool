@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { automaticValue, inheritedLinks, krProgress, linkedObjectives, objectiveProgress, validateNode, type StrategicLink, type StrategicNode } from './strategy'
+import { automaticValue, availableCurrentKrs, currentQuarter, inheritedLinks, krProgress, linkedObjectives, objectiveProgress, validateNode, type StrategicLink, type StrategicNode } from './strategy'
 import { applyOperation, emptySnapshot, makeOperation } from './offline/model'
 import type { Activity } from './domain'
 const owner='00000000-0000-0000-0000-000000000001'
@@ -36,6 +36,7 @@ describe('strategia e OKR',()=>{
     const session={id:'time',owner_id:owner,activity_id:'sub',sprint_id:null,started_at:'2026-01-09T23:00:00Z',ended_at:'2026-01-10T01:00:00Z'}
     expect(automaticValue(kr,[link],[story,subtask],[session,session],true)).toBe(1)
     expect(automaticValue(kr,[link,{...link,id:'other',kr_id:'another'}],[story,subtask],[session],true)).toBe(1)
+    expect(automaticValue(kr,[{...link,linked_at:'2026-01-11T00:00:00Z'}],[story,subtask],[session],true)).toBe(0)
     expect(automaticValue(kr,[{...link,removed_at:'2026-01-10T00:30:00Z'}],[story,subtask],[session],true)).toBe(0.5)
     expect(automaticValue(kr,[link],[story,subtask],[session],false)).toBeNull()
     expect(automaticValue({...kr,auto_metric:'done_count'},[link],[story,subtask],[],true)).toBe(2)
@@ -54,6 +55,18 @@ describe('strategia e OKR',()=>{
     expect(linkedObjectives({...story,id:'unlinked'},strategy)).toEqual([])
     expect(linkedObjectives(story,{...strategy,nodes:strategy.nodes.map(node=>node.id==='o' ? {...node,archived_at:'2026-02-01'} : node)}).map(node=>node.id)).toEqual(['o2'])
     expect(linkedObjectives(story,{...strategy,strategicLinks:strategy.strategicLinks.map(item=>({...item,removed_at:'2026-02-01'}))})).toEqual([])
+  })
+  it('offre solo KR attivi del trimestre UTC corrente con Objective attivo e stesso owner',()=>{
+    const date = new Date('2026-03-31T23:59:59Z')
+    expect(currentQuarter(date)).toEqual({year:2026,quarter:1})
+    expect(currentQuarter(new Date('2026-04-01T00:00:00Z'))).toEqual({year:2026,quarter:2})
+    const nodes = [base,annual,objective,kr,
+      {...kr,id:'other-quarter',quarter:2}, {...kr,id:'archived',archived_at:'2026-02-01'},
+      {...kr,id:'other-owner',owner_id:'someone-else'},
+      {...kr,id:'missing-parent',parent_id:'missing'}] as StrategicNode[]
+    const snapshot = {nodes,strategicLinks:[],strategicUpdates:[]}
+    expect(availableCurrentKrs(snapshot,owner,date).map(item=>item.id)).toEqual(['k'])
+    expect(availableCurrentKrs({...snapshot,nodes:nodes.map(item=>item.id==='o' ? {...item,archived_at:'2026-02-01'} : item)},owner,date)).toEqual([])
   })
   it('conserva storico e blocca archivio con discendenti attivi nella proiezione offline',()=>{
     let snapshot=emptySnapshot(); snapshot.activities=[story]; snapshot.strategy={nodes:[base,{...annual,metric:'Risultati',unit:'numero',baseline:0,target:10},objective,kr],strategicLinks:[],strategicUpdates:[]}

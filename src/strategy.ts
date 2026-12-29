@@ -74,6 +74,25 @@ export function inheritedLinks(activity: Activity, links: StrategicLink[]): Arra
   return links.filter(link => link.activity_id === ownerId && !link.removed_at).map(link => ({ ...link, inherited: activity.type === 'subtask' }))
 }
 
+export function currentQuarter(date = new Date()): { year: number; quarter: number } {
+  return { year: date.getUTCFullYear(), quarter: Math.floor(date.getUTCMonth() / 3) + 1 }
+}
+
+export function availableCurrentKrs(strategy: StrategySnapshot, ownerId: string, date = new Date()): StrategicNode[] {
+  const { year, quarter } = currentQuarter(date)
+  const nodes = new Map(strategy.nodes.map(node => [node.id, node]))
+  return strategy.nodes.filter(kr => {
+    const objective = nodes.get(kr.parent_id ?? '')
+    return kr.kind === 'kr' && kr.owner_id === ownerId && !kr.archived_at && kr.year === year && kr.quarter === quarter &&
+      objective?.kind === 'objective' && objective.owner_id === ownerId && !objective.archived_at &&
+      objective.year === year && objective.quarter === quarter
+  }).sort((a, b) => {
+    const parentA = nodes.get(a.parent_id ?? '')?.title ?? ''
+    const parentB = nodes.get(b.parent_id ?? '')?.title ?? ''
+    return parentA.localeCompare(parentB, 'it') || a.title.localeCompare(b.title, 'it') || a.id.localeCompare(b.id)
+  })
+}
+
 export function linkedObjectives(activity: Activity, strategy: StrategySnapshot): StrategicNode[] {
   const nodes = new Map(strategy.nodes.map(node => [node.id, node]))
   const found = new Map<string, StrategicNode>()

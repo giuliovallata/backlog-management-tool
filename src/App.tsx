@@ -6,7 +6,8 @@ import { formatEstimateMinutes, formatStoryPoints, movedChildIds, movedIds, orde
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
 import AssistantPanel from './assistant/AssistantPanel'
-import StrategicPanel, { ActivityStrategyLinks } from './StrategicPanel'
+import StrategicPanel from './StrategicPanel'
+import ActivityStrategyLinks from './ActivityStrategyLinks'
 import { emptyStrategy, type StrategySnapshot } from './strategy'
 import { manualPlanningIssue, planningImpact } from './planning'
 import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
@@ -18,7 +19,7 @@ import StrategicLabels from './StrategicLabels'
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
 
-function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onArchive, onOpenStrategy }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onArchive: (activity: Activity) => Promise<boolean>; onOpenStrategy: () => void }) {
+function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onArchive }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onArchive: (activity: Activity) => Promise<boolean> }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const [estimateHours, setEstimateHours] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(Math.floor(activity.estimate_minutes / 60)))
   const [estimateMinutePart, setEstimateMinutePart] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(activity.estimate_minutes % 60))
@@ -96,7 +97,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
           <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
         </section>}
-        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} onOpen={onOpenStrategy}/>}
+        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved}/>}
         <section className="editor-membership"><h3>Sprint attivo</h3>
           {!activity ? <p>Salva l’attività prima di pianificarla.</p> : activity.archived_at ? <p>Attività archiviata: appartenenza non modificabile.</p> : !activeSprint ? <p>Nessuno Sprint attivo. Creane o attivane uno prima di pianificare.</p> : <><p>{included ? 'Attività presente nello Sprint attivo.' : 'Attività fuori dallo Sprint attivo.'} L’azione usa la stima già salvata; salva prima eventuali modifiche.</p>
             <button type="button" className="secondary" disabled={busy} onClick={() => void changeMembership()}>{included ? 'Rimuovi dallo Sprint' : 'Aggiungi allo Sprint'}</button></>}
@@ -324,5 +325,5 @@ export default function App() {
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking} requestTransitionConfirmation={requestTransitionConfirmation}/>
-    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onArchive={remove} onOpenStrategy={() => { setEditor(null); setView('strategy') }}/>}{transitionDialog}</div>
+    {editor && <Editor key={editor === 'new' ? 'new' : editor.id} activity={editor === 'new' ? null : editor} stories={stories} sessions={sessions} allActivities={items} strategy={strategy} ownerId={user.id} activeSprint={sprints.find(sprint => sprintState(sprint) === 'active')} links={links} onClose={() => setEditor(null)} onSaved={refresh} onStatusChange={changeStatus} onMembershipChange={changeMembership} onArchive={remove}/>}{transitionDialog}</div>
 }
