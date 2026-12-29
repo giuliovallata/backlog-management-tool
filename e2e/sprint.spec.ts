@@ -282,40 +282,40 @@ test.describe('ENH-010 Android touch', () => {
   })
 })
 
-test('ENH-010 label Objective deduplicate, ereditarie e aggiornate dopo sync offline', async ({ page, context }) => {
+test('ENH-012 label KR per ID, ereditate e aggiornate dopo sync offline', async ({ page, context }) => {
   const state = await openBoard(page)
   state.activities.push({ ...activity, id: 'child-label', title: 'Subtask con Objective', type: 'subtask', parent_id: 'a',
     priority: 'medium', estimate_points: null, estimate_minutes: 30, rank: 2048 },
     { ...activity, id: 'no-label', title: 'Task senza Objective', type: 'task', priority: 'low', estimate_points: null, estimate_minutes: 30, rank: 3072 })
   for (const id of ['child-label', 'no-label']) state.links.push({ sprint_id: 's', activity_id: id, owner_id: userId, added_at: '', closed_snapshot: null })
   state.strategicNodes.push(
-    { id: 'objective-one', kind: 'objective', parent_id: 'annual', title: 'Consegne', year: 2026, quarter: 1, archived_at: null },
-    { id: 'objective-two', kind: 'objective', parent_id: 'annual', title: 'Qualità', year: 2026, quarter: 1, archived_at: null },
-    { id: 'kr-one', kind: 'kr', parent_id: 'objective-one', archived_at: null },
-    { id: 'kr-two', kind: 'kr', parent_id: 'objective-one', archived_at: null },
-    { id: 'kr-three', kind: 'kr', parent_id: 'objective-two', archived_at: null })
+    { id: 'objective-one', owner_id: userId, kind: 'objective', parent_id: 'annual', title: 'Consegne', year: 2026, quarter: 1, archived_at: null },
+    { id: 'objective-two', owner_id: userId, kind: 'objective', parent_id: 'annual', title: 'Qualità', year: 2026, quarter: 1, archived_at: null },
+    { id: 'kr-one', owner_id: userId, kind: 'kr', parent_id: 'objective-one', title: 'KR Consegne A', year: 2026, quarter: 1, archived_at: null },
+    { id: 'kr-two', owner_id: userId, kind: 'kr', parent_id: 'objective-one', title: 'KR Consegne B', year: 2026, quarter: 1, archived_at: null },
+    { id: 'kr-three', owner_id: userId, kind: 'kr', parent_id: 'objective-two', title: 'KR Qualità', year: 2026, quarter: 1, archived_at: null })
   for (const [index, krId] of ['kr-one', 'kr-two', 'kr-three'].entries()) state.strategicLinks.push({
-    id: `label-link-${index}`, kr_id: krId, activity_id: 'a', linked_at: '2026-01-01T00:00:00Z', removed_at: null })
+    id: `label-link-${index}`, owner_id: userId, kr_id: krId, activity_id: 'a', linked_at: '2026-01-01T00:00:00Z', removed_at: null })
+  state.strategicLinks.push({ id: 'duplicate-kr-link', owner_id: userId, kr_id: 'kr-one', activity_id: 'a', linked_at: '2026-01-01T00:00:00Z', removed_at: null })
   await page.reload()
   const story = page.locator('.kanban-card').filter({ has: page.getByRole('button', { name: 'Apri dettaglio Story pianificata', exact: true }) })
   const child = page.locator('.kanban-card').filter({ hasText: 'Subtask con Objective' })
   const unrelated = page.locator('.kanban-card').filter({ hasText: 'Task senza Objective' })
-  await expect(story.locator('.objective-label')).toHaveCount(2)
-  await expect(story).toContainText('Consegne')
-  await expect(story).toContainText('Qualità')
-  await expect(child.locator('.objective-label')).toHaveCount(2)
-  await expect(unrelated.locator('.objective-labels')).toHaveCount(0)
+  await expect(story.locator('.kr-label')).toHaveCount(3)
+  await expect(story.locator('.kr-label')).toContainText(['KR Consegne A','KR Consegne B','KR Qualità'])
+  await expect(child.locator('.kr-label')).toHaveCount(3)
+  await expect(unrelated.locator('.kr-labels')).toHaveCount(0)
   await page.getByRole('button', { name: 'Product Backlog' }).click()
-  await expect(page.locator('.card').filter({ has: page.getByRole('button', { name: 'Apri dettaglio Story pianificata' }) }).first().locator('.objective-label')).toHaveCount(2)
+  await expect(page.locator('.card').filter({ has: page.getByRole('button', { name: 'Apri dettaglio Story pianificata' }) }).first().locator('.kr-label')).toHaveCount(3)
   await page.getByRole('button', { name: 'Espandi Story pianificata' }).click()
-  await expect(page.locator('.subtask-list .card').filter({ hasText: 'Subtask con Objective' }).locator('.objective-label')).toHaveCount(2)
+  await expect(page.locator('.subtask-list .card').filter({ hasText: 'Subtask con Objective' }).locator('.kr-label')).toHaveCount(3)
   await context.setOffline(true)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
-  await expect(page.locator('.card').filter({ hasText: 'Story pianificata' }).first().locator('.objective-label').first()).toBeVisible()
+  await expect(page.locator('.card').filter({ hasText: 'Story pianificata' }).first().locator('.kr-label').first()).toBeVisible()
   state.strategicLinks.forEach(link => { link.removed_at = '2026-01-02T00:00:00Z' })
   await context.setOffline(false)
-  await expect(page.locator('.card').filter({ hasText: 'Story pianificata' }).first().locator('.objective-label')).toHaveCount(0)
+  await expect(page.locator('.card').filter({ hasText: 'Story pianificata' }).first().locator('.kr-label')).toHaveCount(0)
 })
 
 test('ENH-010 rimozione Kanban e archiviazione nel dettaglio conservano conferme e storico', async ({ page }) => {
@@ -942,7 +942,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.4')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.6')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()

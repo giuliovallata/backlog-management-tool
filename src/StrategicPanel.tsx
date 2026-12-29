@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import type { Activity } from './domain'
 import type { TimeSession } from './sprint'
-import { addStrategicLink, archiveStrategicNode, createStrategicNode, removeStrategicLink, restoreStrategicNode, updateStrategicNode, updateStrategicValue } from './api'
-import { automaticValue, inheritedLinks, krProgress, objectiveProgress, validateNode, type NodeKind, type StrategicNode, type StrategySnapshot } from './strategy'
+import { archiveStrategicNode, createStrategicNode, removeStrategicLink, restoreStrategicNode, updateStrategicNode, updateStrategicValue } from './api'
+import { automaticValue, krProgress, objectiveProgress, validateNode, type NodeKind, type StrategicNode, type StrategySnapshot } from './strategy'
 import type { SyncStatus } from './offline/client'
+import StrategyActivityPicker from './StrategyActivityPicker'
 
 type Props = { ownerId: string; strategy: StrategySnapshot; activities: Activity[]; sessions: TimeSession[]; status: SyncStatus;
   refresh: () => Promise<void>; openAssistant: () => void }
@@ -44,7 +45,6 @@ export default function StrategicPanel({ ownerId, strategy, activities, sessions
   const [original, setOriginal] = useState<StrategicNode | null>(null)
   const [valueText, setValueText] = useState('')
   const [qualitative, setQualitative] = useState('')
-  const [linkActivity, setLinkActivity] = useState('')
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
   const nodes = strategy.nodes
@@ -94,10 +94,11 @@ export default function StrategicPanel({ ownerId, strategy, activities, sessions
     catch (cause) { setLocalError(cause instanceof Error ? cause.message : 'Operazione non riuscita') }
     finally { setBusy(false) }
   }
-  async function link(add: boolean, id: string) {
+  async function removeLink(id: string) {
     if (!editor) return
+    if (!window.confirm('Rimuovere il collegamento? Resterà consultabile nello storico.')) return
     setBusy(true)
-    try { if (add) await addStrategicLink(editor.id, id); else await removeStrategicLink(id); await refresh(); setLinkActivity('') }
+    try { await removeStrategicLink(id); await refresh() }
     catch (cause) { setLocalError(cause instanceof Error ? cause.message : 'Collegamento non riuscito') }
     finally { setBusy(false) }
   }
@@ -114,11 +115,11 @@ export default function StrategicPanel({ ownerId, strategy, activities, sessions
     const associated = node.kind === 'kr' ? activeLinks.filter(item => item.kr_id === node.id) : []
     const activityIds = [...new Set(associated.flatMap(link => [link.activity_id, ...activities.filter(item => item.parent_id === link.activity_id).map(item => item.id)]))]
     return <div key={node.id} className="strategy-branch" style={{ marginInlineStart: depth ? 'min(3vw, 1.5rem)' : 0 }}>
-      <div className="strategy-node"><button type="button" className="quiet" aria-label={`${expanded.includes(node.id) ? 'Comprimi' : 'Espandi'} ${node.title}`} onClick={() => toggle(node.id)}>{expanded.includes(node.id) ? '▾' : '▸'}</button>
-        <div><small>{kinds[node.kind]}{node.year && ` · ${node.year}`}{node.quarter && ` Q${node.quarter}`}{node.archived_at && ' · Archiviato'}</small><h3>{node.title}</h3>
+      <div className="strategy-node"><button type="button" className="quiet strategy-toggle" aria-label={`${expanded.includes(node.id) ? 'Comprimi' : 'Espandi'} ${node.title}`} aria-expanded={expanded.includes(node.id)} onClick={() => toggle(node.id)}>{expanded.includes(node.id) ? '▾' : '▸'}</button>
+        <button type="button" className="strategy-node-open" aria-label={`Apri dettaglio ${node.title}`} onClick={() => open(node)}><small>{kinds[node.kind]}{node.year && ` · ${node.year}`}{node.quarter && ` Q${node.quarter}`}{node.archived_at && ' · Archiviato'}</small><span className="strategy-title" role="heading" aria-level={3}>{node.title}</span>
           {node.kind === 'kr' && <p>{node.metric} · {node.current_value ?? '—'} / {node.target} {node.unit} · {node.mode}</p>}
           {progress && <p>{progress}</p>}{stale && <p className="attention">Valore non aggiornato da 14 giorni</p>}{overdue && <p className="attention">Scadenza superata</p>}
-        </div><button type="button" className="secondary" onClick={() => open(node)}>Apri</button></div>
+        </button></div>
       {expanded.includes(node.id) && <div className="strategy-children">{node.description && <p>{node.description}</p>}
         {node.kind === 'annual' && <p>Risultato atteso: {node.expected_result || '—'} · Indicatore annuale: {node.current_value ?? 'non misurato'} {node.unit ?? ''} · Valutazione: {node.qualitative || '—'}</p>}
         {node.kind === 'kr' && <p>Attività correlate: {activityIds.filter(id => activities.find(item => item.id === id)?.status === 'done').length} Done / {activityIds.length} totali{activityIds.length > 0 && ` · ${activityIds.map(id => activities.find(item => item.id === id)?.title).join(', ')}`}</p>}
@@ -146,8 +147,8 @@ export default function StrategicPanel({ ownerId, strategy, activities, sessions
             ...(editor.kind === 'objective' || editor.kind === 'kr' ? { year: parent?.year ?? null } : {}),
             ...(editor.kind === 'kr' ? { quarter: parent?.quarter ?? null } : {}) })
         }}><option value="">Seleziona</option>{nodes.filter(item => !item.archived_at && item.kind === (editor.kind === 'annual' ? 'vision' : editor.kind === 'objective' ? 'annual' : 'objective')).map(item => <option key={item.id} value={item.id}>{item.title}{item.year ? ` · ${item.year}${item.quarter ? ` Q${item.quarter}` : ''}` : ''}</option>)}</select></label>}
-      {editor.kind === 'kr' && <section className="strategy-extra linked-activities"><h3>Attività collegate</h3>{!original && <p>Salva il Key Result per collegare le attività.</p>}{original && <><ul>{strategy.strategicLinks.filter(item => item.kr_id === editor.id).map(item => <li key={item.id}>{activities.find(activity => activity.id === item.activity_id)?.title ?? 'Attività'} · {item.removed_at ? 'rimosso' : 'attivo'} · dal {new Date(item.linked_at).toLocaleString('it-IT')} {!item.removed_at && !editor.archived_at && !activities.find(activity => activity.id === item.activity_id)?.archived_at && <button type="button" className="quiet" onClick={() => void link(false, item.id)}>Rimuovi</button>}</li>)}</ul>
-        {!editor.archived_at && <div className="actions"><select aria-label="Attività da collegare" value={linkActivity} onChange={event => setLinkActivity(event.target.value)}><option value="">Seleziona attività</option>{activities.filter(item => !item.archived_at && item.type !== 'subtask' && !activeLinks.some(link => link.kr_id === editor.id && link.activity_id === item.id)).map(item => <option value={item.id} key={item.id}>{item.title}</option>)}</select><button type="button" disabled={!linkActivity || busy} onClick={() => void link(true, linkActivity)}>Collega</button></div>}</>}</section>}
+      {editor.kind === 'kr' && <section className="strategy-extra linked-activities"><h3>Attività collegate</h3>{!original && <p>Salva il Key Result per collegare le attività.</p>}{original && <><ul>{strategy.strategicLinks.filter(item => item.kr_id === editor.id).map(item => <li key={item.id}>{activities.find(activity => activity.id === item.activity_id)?.title ?? 'Attività'} · {item.removed_at ? 'rimosso' : 'attivo'} · dal {new Date(item.linked_at).toLocaleString('it-IT')} {!item.removed_at && !editor.archived_at && !activities.find(activity => activity.id === item.activity_id)?.archived_at && <button type="button" className="quiet" disabled={busy} onClick={() => void removeLink(item.id)}>Rimuovi</button>}</li>)}</ul>
+        {!editor.archived_at && <StrategyActivityPicker key={editor.id} kr={editor} activities={activities} links={strategy.strategicLinks} refresh={refresh}/>}</>}</section>}
         {editor.kind === 'vision' && <label>Orizzonte facoltativo<input disabled={Boolean(editor.archived_at)} value={editor.horizon ?? ''} onChange={event => patch({ horizon: event.target.value || null })}/></label>}
         {editor.kind === 'annual' && <><label>Anno<input type="number" min="2000" max="2200" disabled={Boolean(editor.archived_at)} value={editor.year ?? ''} onChange={event => patch({ year: Number(event.target.value) })}/></label><label>Risultato atteso<textarea disabled={Boolean(editor.archived_at)} value={editor.expected_result ?? ''} onChange={event => patch({ expected_result: event.target.value || null })}/></label></>}
         {editor.kind === 'objective' && <><p>Anno {editor.year}</p><label>Trimestre<select disabled={Boolean(editor.archived_at)} value={editor.quarter ?? currentQuarter} onChange={event => patch({ quarter: Number(event.target.value) })}>{[1,2,3,4].map(quarter => <option key={quarter} value={quarter}>Q{quarter}</option>)}</select></label><label><input type="checkbox" disabled={Boolean(editor.archived_at)} checked={editor.weighted} onChange={event => patch({ weighted: event.target.checked })}/> Media ponderata dei KR</label></>}
@@ -168,14 +169,4 @@ export default function StrategicPanel({ ownerId, strategy, activities, sessions
       {original && <div className="form actions">{editor.archived_at ? <button className="secondary" disabled={busy} onClick={() => void archive(true)}>Riattiva</button> : <button className="danger secondary" disabled={busy} onClick={() => void archive(false)}>Archivia</button>}</div>}
     </section></div>}
   </main>
-}
-export function ActivityStrategyLinks({ activity, strategy, onOpen }: { activity: Activity; strategy: StrategySnapshot; onOpen: () => void }) {
-  const links = inheritedLinks(activity, strategy.strategicLinks)
-  if (!links.length) return <p>Nessun Key Result collegato. <button className="quiet" onClick={onOpen}>Vai agli Obiettivi</button></p>
-  return <section><h3>Risultati strategici</h3><ul>{links.map(link => {
-    const kr = strategy.nodes.find(item => item.id === link.kr_id)
-    const objective = strategy.nodes.find(item => item.id === kr?.parent_id)
-    const annual = strategy.nodes.find(item => item.id === objective?.parent_id)
-    return <li key={link.id}>{annual?.title} → {objective?.title} → {kr?.title}{link.inherited && ' · ereditato dalla Story'}</li>
-  })}</ul><button className="quiet" onClick={onOpen}>Apri Obiettivi</button></section>
 }
