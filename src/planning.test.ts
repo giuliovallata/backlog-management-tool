@@ -15,6 +15,8 @@ describe('pianificazione manuale condivisa', () => {
   it('richiede Ready per la Story e la stima manuale per Task e Subtask', () => {
     expect(manualPlanningIssue({ ...base, estimate_points: null }, sprint, new Set())).toMatch(/stima Story Point/)
     expect(manualPlanningIssue({ ...base, description: '' }, sprint, new Set())).toMatch(/Descrizione/)
+    expect(manualPlanningIssue({ ...base, description: 'Risultato\nAcceptance Criteria:\n\t' }, sprint, new Set())).toMatch(/Acceptance Criterion/)
+    expect(manualPlanningIssue({ ...base, description: ' - *\nAcceptance Criteria:\n- Risultato' }, sprint, new Set())).toMatch(/Descrizione/)
     expect(manualPlanningIssue({ ...base, type: 'task', estimate_points: null, estimate_minutes: null }, sprint, new Set())).toMatch(/ore e minuti/)
     expect(manualPlanningIssue({ ...base, type: 'task', estimate_points: null, estimate_minutes: 50 }, sprint, new Set())).toBeNull()
     expect(manualPlanningIssue({ ...base, type: 'subtask', parent_id: 'story', estimate_points: null, estimate_minutes: 80 }, sprint, new Set())).toMatch(/User Story/)

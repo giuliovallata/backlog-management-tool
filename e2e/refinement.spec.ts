@@ -170,3 +170,35 @@ test('US11 associazione precedente resta nello Sprint con avviso se la Story per
     .toContainText('Story già nello Sprint, ora Da rifinire. Il collegamento resta valido.')
   expect(state.sprintLinks).toHaveLength(1)
 })
+
+test('BUG-010 AC di soli tab o marcatori restano Da rifinire online e offline', async ({ page, context }) => {
+  const state = await open(page)
+  state.activities.push({ ...ready, id: '30000000-0000-0000-0000-000000000234', title: 'AC solo tab',
+    description: 'Descrizione\nAcceptance Criteria:\n\t', rank: 3072 })
+  state.activities.push({ ...ready, id: '30000000-0000-0000-0000-000000000235', title: 'AC solo marcatori',
+    description: 'Descrizione\nCriteri di accettazione:\n- * • 2) ', rank: 4096 })
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  for (const title of ['AC solo tab', 'AC solo marcatori']) {
+    await expect(page.locator('.card').filter({ hasText: title }).first()).toContainText('Da rifinire')
+  }
+  await page.getByRole('button', { name: 'Refinement' }).click()
+  const list = page.getByRole('region', { name: 'User Story da rifinire' })
+  await page.getByLabel('Mostra Story').selectOption('missing')
+  await list.getByRole('button', { name: /AC solo tab/ }).click()
+  await expect(page.getByRole('region', { name: 'Bozza Refinement' })).toContainText('almeno un Acceptance Criterion')
+  await page.getByRole('button', { name: 'Torna al Product Backlog' }).click()
+  await page.getByRole('button', { name: 'Sprint', exact: true }).click()
+  await page.getByRole('button', { name: 'Espandi sezione' }).click()
+  await expect(page.getByLabel('Seleziona AC solo tab')).toBeDisabled()
+  await expect(page.getByLabel('Seleziona AC solo marcatori')).toBeDisabled()
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByRole('button', { name: 'Product Backlog' }).click()
+  await page.getByRole('button', { name: 'Apri dettaglio AC solo tab' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Modifica attività' })
+  await sheet.getByRole('button', { name: 'Aggiungi allo Sprint' }).click()
+  await expect(sheet.getByRole('alert')).toContainText('almeno un Acceptance Criterion')
+  expect(state.sprintLinks).toHaveLength(0)
+  expect(state.operations).toHaveLength(0)
+})

@@ -173,9 +173,11 @@ apply_sql_file increment02legacy supabase/migrations/20260101000011_confirm_wip_
 apply_sql_file increment02legacy supabase/tests/increment_09_upgrade_before.sql
 apply_sql_file increment02test supabase/migrations/20260101000012_refinement_ready.sql
 apply_sql_file increment02test supabase/tests/increment_09.sql
+apply_sql_file increment02test supabase/migrations/20260101000013_ready_whitespace.sql
+apply_sql_file increment02test supabase/tests/bug_010.sql
 apply_sql_file increment02test supabase/tests/increment_09_concurrency_fixture.sql
 docker exec -e PGAPPNAME=increment09_refinement_update "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -c \
-  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',false); begin; update public.activities set description='No longer Ready' where id='30000000-0000-0000-0000-000000000191'; select pg_sleep(2); commit;" > "$output_a" &
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000191',false); begin; update public.activities set description=concat('Summary',chr(10),'Acceptance Criteria:',chr(10),chr(9)) where id='30000000-0000-0000-0000-000000000191'; select pg_sleep(2); commit;" > "$output_a" &
 first_pid=$!
 for attempt in $(seq 1 60); do
   updating="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
@@ -193,8 +195,11 @@ if ! grep -q 'Story da rifinire' "$output_b"; then
   echo 'Rifiuto concorrente privo del motivo Ready' >&2; exit 1
 fi
 counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
-  "select (select count(*) from public.sprint_activities where activity_id='30000000-0000-0000-0000-000000000191'),(select description from public.activities where id='30000000-0000-0000-0000-000000000191');")"
-if [ "$counts" != '0|No longer Ready' ]; then echo "Concorrenza Refinement/Sprint non valida: $counts" >&2; exit 1; fi
+  "select (select count(*) from public.sprint_activities where activity_id='30000000-0000-0000-0000-000000000191'),(select public.story_is_ready(description,estimate_points) from public.activities where id='30000000-0000-0000-0000-000000000191');")"
+if [ "$counts" != '0|f' ]; then echo "Concorrenza Refinement/Sprint non valida: $counts" >&2; exit 1; fi
 apply_sql_file increment02legacy supabase/migrations/20260101000012_refinement_ready.sql
 apply_sql_file increment02legacy supabase/tests/increment_09_upgrade_after.sql
+apply_sql_file increment02legacy supabase/tests/bug_010_upgrade_before.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000013_ready_whitespace.sql
+apply_sql_file increment02legacy supabase/tests/bug_010_upgrade_after.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'
