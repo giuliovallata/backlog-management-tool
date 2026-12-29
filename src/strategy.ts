@@ -93,18 +93,21 @@ export function availableCurrentKrs(strategy: StrategySnapshot, ownerId: string,
   })
 }
 
-export function linkedObjectives(activity: Activity, strategy: StrategySnapshot): StrategicNode[] {
+export function linkedKeyResults(activity: Activity, strategy: StrategySnapshot): StrategicNode[] {
   const nodes = new Map(strategy.nodes.map(node => [node.id, node]))
   const found = new Map<string, StrategicNode>()
   for (const link of inheritedLinks(activity, strategy.strategicLinks)) {
     const kr = nodes.get(link.kr_id)
     const objective = nodes.get(kr?.parent_id ?? '')
-    if (kr?.kind === 'kr' && !kr.archived_at && objective?.kind === 'objective' && !objective.archived_at) {
-      found.set(objective.id, objective)
+    if (link.owner_id === activity.owner_id && kr?.kind === 'kr' && kr.owner_id === activity.owner_id && !kr.archived_at &&
+      objective?.kind === 'objective' && objective.owner_id === activity.owner_id && !objective.archived_at) {
+      found.set(kr.id, kr)
     }
   }
   return [...found.values()].sort((a, b) => (a.year ?? 0) - (b.year ?? 0) ||
-    (a.quarter ?? 0) - (b.quarter ?? 0) || a.title.localeCompare(b.title, 'it') || a.id.localeCompare(b.id))
+    (a.quarter ?? 0) - (b.quarter ?? 0) ||
+    (nodes.get(a.parent_id ?? '')?.title ?? '').localeCompare(nodes.get(b.parent_id ?? '')?.title ?? '', 'it') ||
+    a.title.localeCompare(b.title, 'it') || a.id.localeCompare(b.id))
 }
 export function automaticValue(kr: StrategicNode, links: StrategicLink[], activities: Activity[], sessions: TimeSession[], complete: boolean): number | null {
   if (kr.kind !== 'kr' || kr.mode !== 'automatic' || !kr.auto_metric || !complete || !kr.year || !kr.quarter) return null

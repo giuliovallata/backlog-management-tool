@@ -1,12 +1,12 @@
 import type { Activity } from './domain'
-import { linkedObjectives, type StrategySnapshot } from './strategy'
+import { linkedKeyResults, type StrategySnapshot } from './strategy'
 
 export default function StrategicLabels({ activity, strategy }: { activity: Activity; strategy: StrategySnapshot }) {
-  const objectives = linkedObjectives(activity, strategy)
-  if (!objectives.length) return null
-  return <span className="objective-labels" aria-label="Objective collegati">
-    {objectives.map(objective => <span className="objective-label" key={objective.id} title={`Objective ${objective.year} Q${objective.quarter}: ${objective.title}`}>
-      <span className="objective-period">{objective.year} · Q{objective.quarter}</span> {objective.title}
+  const keyResults = linkedKeyResults(activity, strategy)
+  if (!keyResults.length) return null
+  return <span className="kr-labels" aria-label="Key Result collegati">
+    {keyResults.map(kr => <span className="kr-label" key={kr.id} title={`Key Result ${kr.year} Q${kr.quarter}: ${kr.title}`}>
+      {kr.title}
     </span>)}
   </span>
 }

@@ -81,9 +81,8 @@
 .story-toggle{font-size:.85rem}
 .subtask-list{margin:.35rem 0 .25rem .6rem}
 .editor-archive{padding:.8rem 1.6rem 1.6rem;border-top:1px solid #e2e8f0}
-.objective-labels{display:flex;flex-wrap:wrap;gap:.28rem;margin-top:.12rem}
-.objective-label{display:inline-block;max-width:100%;padding:.17rem .42rem;border-radius:5px;background:#dbeafe;color:#1e3a8a;font-size:.7rem;font-weight:700;overflow-wrap:anywhere}
-.objective-period{font-weight:800}
+.kr-labels{display:flex;flex-wrap:wrap;gap:.28rem;margin-top:.12rem}
+.kr-label{display:inline-block;max-width:100%;padding:.17rem .42rem;border-radius:5px;background:#dbeafe;color:#1e3a8a;font-size:.7rem;font-weight:700;overflow-wrap:anywhere}
 .kanban-hint{margin:1rem 0 -.8rem;color:#64748b;font-size:.8rem}
 .kanban-column{outline:2px solid transparent;outline-offset:-2px;transition:background .12s,outline-color .12s}
 .kanban-column-over{background:#dbeafe;outline-color:#2563eb}
@@ -123,7 +122,8 @@
 .activity-kr-list,.strategy-activity-list{display:grid;gap:.45rem;max-height:18rem;overflow:auto;padding:.2rem}
 .activity-kr-option{display:flex;align-items:center;gap:.65rem;padding:.6rem .7rem;border:1px solid #dce3ed;border-radius:9px;background:#fff}
 .activity-kr-option input,.strategy-activity-card input[type=checkbox]{width:auto;min-width:1.2rem;min-height:1.2rem}
-.activity-kr-option small{color:#64748b}
+.activity-kr-name{display:grid;min-width:0;font-weight:700;overflow-wrap:anywhere}
+.activity-kr-option small{color:#64748b;font-weight:400}
 .strategy-activity-picker{padding:.6rem 0}
 .strategy-activity-list{max-height:23rem}
 .strategy-activity-card{border:1px solid #dce3ed;border-radius:10px;background:#fff}

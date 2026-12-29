@@ -15,12 +15,16 @@ export default function ActivityStrategyLinks({ activity, strategy, refresh }: {
   const links = strategy.strategicLinks.filter(link => link.activity_id === ownerActivityId && link.owner_id === activity.owner_id)
     .sort((a, b) => b.linked_at.localeCompare(a.linked_at) || b.id.localeCompare(a.id))
   const active = new Set(links.filter(link => !link.removed_at).map(link => link.kr_id))
-  const candidates = availableCurrentKrs(strategy, activity.owner_id)
+  const candidates = availableCurrentKrs(strategy, activity.owner_id).filter(kr => !active.has(kr.id))
   const { year, quarter } = currentQuarter()
   function label(krId: string): string {
     const kr = strategy.nodes.find(node => node.id === krId)
     const objective = strategy.nodes.find(node => node.id === kr?.parent_id)
     return `${objective?.title ?? 'Objective non disponibile'} → ${kr?.title ?? 'Key Result non disponibile'}`
+  }
+  function objectiveTitle(krId: string): string {
+    const kr = strategy.nodes.find(node => node.id === krId)
+    return strategy.nodes.find(node => node.id === kr?.parent_id)?.title ?? 'Objective non disponibile'
   }
   async function addSelected() {
     const ids = candidates.filter(kr => selected.has(kr.id) && !active.has(kr.id)).map(kr => kr.id)
@@ -52,17 +56,17 @@ export default function ActivityStrategyLinks({ activity, strategy, refresh }: {
   }
   return <section className="activity-strategy-links"><h3>Risultati strategici</h3>
     {inherited && <p>I Subtask ereditano i collegamenti della Story; modifica i link nella scheda della Story.</p>}
-    {links.length === 0 ? <p>Nessun Key Result collegato.</p> : <details open><summary>Collegamenti e storico ({links.length})</summary><ul>
+    {links.length === 0 ? <p>Nessun Key Result collegato.</p> : <details><summary>Collegamenti e storico ({links.length})</summary><ul>
       {links.map(link => {
         const kr = strategy.nodes.find(node => node.id === link.kr_id)
         const editable = !inherited && !activity.archived_at && !link.removed_at && !kr?.archived_at
         return <li key={link.id}><span>{label(link.kr_id)} · {link.removed_at ? 'rimosso' : 'attivo'}{inherited && ' · ereditato dalla Story'} · dal {new Date(link.linked_at).toLocaleString('it-IT')}{link.removed_at && ` · rimosso il ${new Date(link.removed_at).toLocaleString('it-IT')}`}</span>
           {editable && <button type="button" className="quiet" disabled={busy} onClick={() => void remove(link.id, label(link.kr_id))}>Rimuovi</button>}</li>
       })}</ul></details>}
-    {!inherited && !activity.archived_at && <div className="activity-kr-picker"><p>Key Result disponibili: {year} Q{quarter}. I collegamenti già attivi non sono selezionabili. Il link usa l’attività salvata: salva prima eventuali modifiche della scheda.</p>
-      {candidates.length === 0 ? <p>Nessun Key Result attivo nel trimestre corrente.</p> : <div className="activity-kr-list">{candidates.map(kr => <label key={kr.id} className="activity-kr-option"><input type="checkbox" aria-label={`Seleziona ${label(kr.id)}`} checked={active.has(kr.id) || selected.has(kr.id)} disabled={busy || active.has(kr.id)} onChange={() => setSelected(previous => {
+    {!inherited && !activity.archived_at && <div className="activity-kr-picker"><p>Key Result disponibili: {year} Q{quarter}. Salva prima eventuali modifiche della scheda.</p>
+      {candidates.length === 0 ? <p>Nessun Key Result disponibile nel trimestre corrente.</p> : <div className="activity-kr-list">{candidates.map(kr => <label key={kr.id} className="activity-kr-option"><input type="checkbox" aria-label={`Seleziona ${label(kr.id)}`} checked={selected.has(kr.id)} disabled={busy} onChange={() => setSelected(previous => {
         const next = new Set(previous); if (next.has(kr.id)) next.delete(kr.id); else next.add(kr.id); return next
-      })}/><span>{label(kr.id)}{active.has(kr.id) && <small> · Già collegato</small>}</span></label>)}</div>}
+      })}/><span className="activity-kr-name">{kr.title}<small>Objective: {objectiveTitle(kr.id)}</small></span></label>)}</div>}
       {selected.size > 0 && <div className="actions"><button type="button" disabled={busy} onClick={() => void addSelected()}>Conferma collegamenti ({selected.size})</button><button type="button" className="secondary" disabled={busy} onClick={() => setSelected(new Set())}>Annulla selezione</button></div>}
     </div>}
     {notice && <p role="status">{notice}</p>}{error && <p role="alert" className="error">{error}</p>}

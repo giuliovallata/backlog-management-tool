@@ -22,6 +22,7 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 | BUG-009 | Confermare sempre il cambio dell'attività In Progress (Issue #18) | 6 |
 | ENH-010 / US09 | Rendere compatte le schede Sprint e Product Backlog, trascinare la Kanban e mostrare gli Objective collegati (Issue #19) | 7 |
 | ENH-011 / US10 | Collegare KR dalla scheda attività, aprire le schede Obiettivi e selezionare più attività nella scheda KR (Issue #21) | 8 |
+| ENH-012 | Semplificare il selettore KR nella scheda attività e mostrare una label per ogni KR nelle anteprime (Issue #23) | 8 |
 
 ## Requisiti trasversali e successivi
 - Backlog unico: Highest, High, Medium, Low, None; ordinamento esplicito anche a parità di priorità. User Story in SP, Task e Subtask in ore e minuti interi senza arrotondamento ai quarti d'ora; stima facoltativa all'inserimento, necessaria per pianificare manualmente. La transizione di stato ENH-001 può includere attività senza stima previa conferma, senza inventarne una. Acceptance Criteria verificabili, collegamenti opzionali agli OKR, Subtask associati alla User Story.
@@ -37,4 +38,4 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 - Notifiche solo per eventi importanti; dashboard analisi e storico. Backup/esportazione da dettagliare.
 
 ## Stato e pianificazione
-Baseline degli Incrementi 1–7: versione 0.1.4 su `main`. Incremento 8 User Experience strategica (ENH-011) autorizzato dalla Issue #21 e dalla specifica del Product Owner, documentato in INCREMENT_08.md e sviluppato su `increment-08` come versione 0.1.5. Il periodo resta trimestrale. Sprint Planning assistito, Review/carryover, Retrospective e ricorrenze/notifiche/analytics restano proposte successive da validare.
+Baseline degli Incrementi 1–7: versione 0.1.4 su `main`. Incremento 8 User Experience strategica (ENH-011 e ENH-012) autorizzato dalle Issue #21 e #23, documentato in INCREMENT_08.md e sviluppato su `increment-08` come versione candidata 0.1.6 nella PR Draft #22. Il periodo resta trimestrale. Le label delle anteprime sono per ID KR, anche per più KR dello stesso Objective; i Subtask ereditano i link. Sprint Planning assistito, Review/carryover, Retrospective e ricorrenze/notifiche/analytics restano proposte successive da validare.
