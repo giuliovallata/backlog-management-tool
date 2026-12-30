@@ -1,12 +1,14 @@
 import { orderedChildren, validateActivity, type Activity, type ActivityInput, type Priority, type Status } from '../domain'
-import { entriesForSprint, sprintMetrics, sprintState, type Sprint, type SprintActivity, type SprintInput, type TimeSession } from '../sprint'
+import { entriesForSprint, sprintState, type Sprint, type SprintActivity, type SprintInput, type TimeSession } from '../sprint'
 import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot } from '../strategy'
 import { readyIssue } from '../readiness'
+import { reviewBaseline, reviewIssue, reviewMetrics, reviewStrategy, type FinalReview, type ReviewCandidate, type ReviewContent, type ReviewDraft, type ReviewAdaptation } from '../review'
 
 export type Snapshot = {
-  activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot
+  activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot;
+  reviewDrafts?: ReviewDraft[]; reviews?: FinalReview[]; reviewCandidates?: ReviewCandidate[]
 }
-export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy() })
+export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy(), reviewDrafts: [], reviews: [], reviewCandidates: [] })
 
 export type OperationKind =
   | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder' | 'subtask_reorder'
@@ -15,6 +17,7 @@ export type OperationKind =
   | 'transition' | 'sprint_close' | 'session_reconcile' | 'session_reconcile_many' | 'resolution_discard'
   | 'strategy_create' | 'strategy_update' | 'strategy_archive' | 'strategy_restore' | 'strategy_value'
   | 'strategy_link_add' | 'strategy_link_remove'
+  | 'review_save' | 'review_abandon' | 'review_finalize'
 
 export type SyncOperation = {
   id: string; kind: OperationKind; data: Record<string, unknown>; expected: Record<string, unknown>
@@ -61,6 +64,11 @@ function sessionSignature(snapshot: Snapshot, sprintId: string) {
       ended_ms: session.ended_at ? Date.parse(session.ended_at) : null }))
     .sort((a, b) => a.id.localeCompare(b.id))
 }
+function expireCandidate(snapshot: Snapshot, activityId: string, at: string) {
+  for (const candidate of snapshot.reviewCandidates ?? []) {
+    if (candidate.activity_id === activityId && !candidate.superseded_at) candidate.superseded_at = at
+  }
+}
 
 export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Record<string, unknown>, id: string = crypto.randomUUID()): SyncOperation {
   const expected: Record<string, unknown> = {}
@@ -106,6 +114,9 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
     const link = snapshot.strategy?.strategicLinks.find(item => item.id === data.id)
     if (!link) throw new Error('Collegamento non trovato')
     expected.version = link.sync_version
+  } else if (kind === 'review_save' || kind === 'review_abandon' || kind === 'review_finalize') {
+    expected.revision = snapshot.reviewDrafts?.find(item => item.sprint_id === data.sprint_id)?.revision ?? 0
+    if (kind === 'review_finalize') expected.baseline = reviewBaseline(snapshot, requireSprint(snapshot, String(data.sprint_id)))
   }
   return { id, kind, data, expected, createdAt: new Date().toISOString(), status: 'pending' }
 }
@@ -118,7 +129,65 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   const next = structuredClone(snapshot)
   const data = op.data
   const now = typeof data.at === 'string' ? data.at : op.createdAt
-  if (op.kind.startsWith('strategy_')) {
+  if (op.kind === 'review_save') {
+    const sprint = requireSprint(next, String(data.sprint_id))
+    if (sprintState(sprint) !== 'active') throw new Error('Review disponibile solo per Sprint attivo')
+    const content = data.content as ReviewContent
+    if (!content?.baseline || !content.decisions || !Array.isArray(content.adaptations)) throw new Error('Bozza Review non valida')
+    const drafts = next.reviewDrafts ??= []
+    const existing = drafts.find(item => item.sprint_id === sprint.id)
+    if (existing) { existing.content = structuredClone(content); existing.revision += 1; existing.updated_at = now }
+    else drafts.push({ sprint_id: sprint.id, owner_id: sprint.owner_id, content: structuredClone(content), revision: 1, updated_at: now })
+  } else if (op.kind === 'review_abandon') {
+    next.reviewDrafts = (next.reviewDrafts ?? []).filter(item => item.sprint_id !== data.sprint_id)
+  } else if (op.kind === 'review_finalize') {
+    const sprint = requireSprint(next, String(data.sprint_id))
+    const content = data.content as ReviewContent
+    const issue = reviewIssue(next, sprint, content)
+    if (issue) throw new Error(issue)
+    const before = {
+      sprint: structuredClone(sprint), activities: entriesForSprint(sprint, next.links, next.activities).map(entry => {
+        const activity = requireActivity(next, entry.id)
+        return structuredClone(activity)
+      }), sessions: next.sessions.filter(item => item.sprint_id === sprint.id).map(item => structuredClone(item))
+    }
+    const strategy = reviewStrategy(next, sprint).map(row => ({ objective: structuredClone(row.objective), kr: structuredClone(row.kr), activity_ids: row.activities.map(item => item.id) }))
+    const metrics = reviewMetrics(next, sprint, Date.parse(now))
+    next.reviewCandidates ??= []
+    for (const previous of next.reviewCandidates.filter(item => !item.superseded_at &&
+      next.links.some(link => link.sprint_id === sprint.id && link.activity_id === item.activity_id))) previous.superseded_at = now
+    for (const [activityId, decision] of Object.entries(content.decisions)) {
+      if (decision.action === 'keep' || decision.action === 'refine') {
+        next.reviewCandidates.push({ activity_id: activityId, sprint_id: sprint.id, owner_id: sprint.owner_id, review_id: op.id, superseded_at: null })
+      }
+    }
+    for (const link of next.links.filter(item => item.sprint_id === sprint.id)) {
+      const activity = requireActivity(next, link.activity_id)
+      link.closed_snapshot = { title: activity.title, type: activity.type, parent_id: activity.parent_id,
+        priority: activity.priority, rank: activity.rank, status: activity.status, estimate_points: activity.estimate_points,
+        estimate_minutes: activity.estimate_minutes, archived_at: activity.archived_at }
+    }
+    Object.assign(sprint, nextVersion(sprint), { closed_at: now, closed_metrics: metrics, lifecycle_state: 'closed', updated_at: now })
+    const adaptations: ReviewAdaptation[] = []
+    for (const [id, decision] of Object.entries(content.decisions)) {
+      if (decision.action === 'refine') adaptations.push({ id: op.id, kind:'update', activity_id:id, fields:decision.fields, confirmed:true })
+      if (decision.action === 'archive') adaptations.push({ id: op.id, kind:'archive', activity_id:id, confirmed:true })
+    }
+    adaptations.push(...content.adaptations)
+    for (const adaptation of adaptations.filter(item => item.kind !== 'archive')) {
+      const nested = adaptation.kind === 'create' ? { kind: 'activity_create', data: { id: adaptation.id, owner_id: sprint.owner_id, fields: adaptation.fields } } :
+        { kind: 'activity_update', data: { id: adaptation.activity_id, fields: adaptation.fields } }
+      Object.assign(next, applyOperation(next, { ...op, id: adaptation.id, kind: nested.kind as OperationKind, data: nested.data }))
+    }
+    for (const adaptation of adaptations.filter(item => item.kind === 'archive').sort((a,b) => {
+      const aa = next.activities.find(item => item.id === a.activity_id), bb = next.activities.find(item => item.id === b.activity_id)
+      return Number(bb?.type === 'subtask') - Number(aa?.type === 'subtask')
+    })) Object.assign(next, applyOperation(next, { ...op, id: adaptation.id, kind: 'activity_archive', data: { id: adaptation.activity_id, at: now } }))
+    next.reviews ??= []
+    next.reviews.push({ sprint_id: sprint.id, owner_id: sprint.owner_id, content: structuredClone(content), before_snapshot: before,
+      strategy_snapshot: { rows: strategy }, metrics, applied_adaptations: adaptations, finalized_at: now })
+    next.reviewDrafts = (next.reviewDrafts ?? []).filter(item => item.sprint_id !== sprint.id)
+  } else if (op.kind.startsWith('strategy_')) {
     const strategy = next.strategy ?? emptyStrategy()
     next.strategy = strategy
     const node = strategy.nodes.find(item => item.id === data.id)
@@ -230,6 +299,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       throw new Error('Rimuovi attività dallo Sprint prima di archiviarla')
     }
     Object.assign(activity, nextVersion(activity), { archived_at: now, updated_at: now })
+    expireCandidate(next,activity.id,now)
   } else if (op.kind === 'activity_reorder') {
     const ids = data.ids as string[]
     const priority = data.priority as Priority
@@ -276,6 +346,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       if (activity.archived_at || (activity.type === 'story' ? activity.estimate_points === null : activity.estimate_minutes === null)) throw new Error('Stima necessaria per pianificare')
       if (activity.type === 'subtask' && !next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.parent_id)) throw new Error('Aggiungi prima la User Story')
       next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+      if (sprint.id !== next.reviewCandidates?.find(item => item.activity_id === activity.id && !item.superseded_at)?.sprint_id) expireCandidate(next,activity.id,now)
     } else {
       if (!existing) throw new Error('Attività non pianificata')
       if (activity.type === 'story' && next.links.some(link => link.sprint_id === sprint.id && next.activities.some(item => item.id === link.activity_id && item.parent_id === activity.id))) throw new Error('Rimuovi prima i Subtask')
@@ -288,6 +359,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (sprintState(sprint) !== 'active' || activity.status !== 'in_progress' || activity.archived_at || next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.id)) throw new Error('Inclusione non disponibile')
     if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
     next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+    expireCandidate(next,activity.id,now)
     Object.assign(sprint, nextVersion(sprint), { updated_at: now })
   } else if (op.kind === 'sprint_activate_draft') {
     const sprint = requireSprint(next, String(data.id))
@@ -305,6 +377,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       if (data.include_sprint_id !== active.id || plannedSprint(next, activity.id)) throw new Error('Appartenenza Sprint cambiata')
       if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
       next.links.push({ sprint_id: active.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+      expireCandidate(next,activity.id,now)
       Object.assign(active, nextVersion(active), { updated_at: now })
     } else if (!plannedSprint(next, activity.id)) throw new Error('Conferma prima l’inclusione nello Sprint')
     const current = next.activities.find(item => item.status === 'in_progress')
@@ -319,6 +392,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       if (current.id !== activity.id) Object.assign(current, nextVersion(current), { status: 'todo', status_changed_at: now, updated_at: now })
     }
     Object.assign(activity, nextVersion(activity), { status, status_changed_at: now, updated_at: now })
+    if (status === 'done') expireCandidate(next,activity.id,now)
     if (status === 'in_progress') {
       const sessionId = String(data.new_session_id)
       if (next.sessions.some(item => item.id === sessionId)) throw new Error('Sessione già presente')
@@ -326,22 +400,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
         sprint_id: plannedSprint(next, activity.id), started_at: now, ended_at: null })
     }
   } else if (op.kind === 'sprint_close') {
-    const sprint = requireSprint(next, String(data.id))
-    if (sprintState(sprint) !== 'active') throw new Error('Sprint non attivo')
-    if (next.activities.some(item => item.status === 'in_progress' && !item.archived_at)) throw new Error('Ferma le attività In Progress prima di chiudere lo Sprint')
-    if (next.sessions.some(item => item.sprint_id === sprint.id &&
-      (Date.parse(item.started_at) > Date.parse(now) || item.ended_at && Date.parse(item.ended_at) > Date.parse(now)))) {
-      throw new Error('Orario di chiusura non coerente con le sessioni')
-    }
-    const entries = entriesForSprint(sprint, next.links, next.activities)
-    const metrics = sprintMetrics(sprint, entries, next.sessions, Date.parse(now))
-    for (const link of next.links.filter(item => item.sprint_id === sprint.id)) {
-      const activity = requireActivity(next, link.activity_id)
-      link.closed_snapshot = { title: activity.title, type: activity.type, parent_id: activity.parent_id,
-        priority: activity.priority, rank: activity.rank, status: activity.status,
-        estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, archived_at: activity.archived_at }
-    }
-    Object.assign(sprint, nextVersion(sprint), { closed_at: now, closed_metrics: metrics, lifecycle_state: 'closed', updated_at: now })
+    throw new Error('Completa la Sprint Review prima di chiudere lo Sprint')
   }
   return next
 }

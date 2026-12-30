@@ -202,4 +202,52 @@ apply_sql_file increment02legacy supabase/tests/increment_09_upgrade_after.sql
 apply_sql_file increment02legacy supabase/tests/bug_010_upgrade_before.sql
 apply_sql_file increment02legacy supabase/migrations/20260101000013_ready_whitespace.sql
 apply_sql_file increment02legacy supabase/tests/bug_010_upgrade_after.sql
+apply_sql_file increment02test supabase/migrations/20260101000014_sprint_review.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000014_sprint_review.sql
+apply_sql_file increment02test supabase/tests/increment_10.sql
+apply_sql_file increment02legacy supabase/tests/increment_10_upgrade.sql
+apply_sql_file increment02test supabase/tests/increment_10_concurrency_fixture.sql
+apply_sql_file increment02test supabase/tests/increment_10_guards.sql
+run_review_finalize() {
+  local operation_id="$1"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000225',false); select public.apply_offline_operation('$operation_id','review_finalize',jsonb_build_object('sprint_id','20000000-0000-0000-0000-000000000225','content',p.content),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.review_test_payload p where sprint_id='20000000-0000-0000-0000-000000000225';"
+}
+run_review_finalize '40000000-0000-0000-0000-000000000225' > "$output_a" &
+first_pid=$!
+run_review_finalize '40000000-0000-0000-0000-000000000226' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+if ! (grep -q 'applied' "$output_a" && grep -q 'review_sprint_changed' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'review_sprint_changed' "$output_a"); then
+  echo 'Concorrenza Review non risolta atomicamente' >&2; exit 1
+fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.sprint_reviews where sprint_id='20000000-0000-0000-0000-000000000225'),(select count(*) from public.sync_receipts where operation_id in ('40000000-0000-0000-0000-000000000225','40000000-0000-0000-0000-000000000226'));")"
+if [ "$counts" != '1|1' ]; then echo "Concorrenza Review invalida: $counts" >&2; exit 1; fi
+if docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000226',false); select public.apply_offline_operation('40000000-0000-0000-0000-000000000227','review_finalize',jsonb_build_object('sprint_id',p.sprint_id,'content',p.content),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.review_test_payload p where sprint_id='20000000-0000-0000-0000-000000000226';" > "$output_a" 2>&1; then
+  echo 'Adattamento invalido accettato' >&2; exit 1
+fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select lifecycle_state from public.sprints where id='20000000-0000-0000-0000-000000000226'),(select count(*) from public.sprint_reviews where sprint_id='20000000-0000-0000-0000-000000000226'),(select count(*) from public.sprint_review_drafts where sprint_id='20000000-0000-0000-0000-000000000226'),(select count(*) from public.sync_receipts where operation_id='40000000-0000-0000-0000-000000000227');")"
+if [ "$counts" != 'active|0|1|0' ]; then echo "Rollback Review invalido: $counts" >&2; exit 1; fi
+docker exec -e PGAPPNAME=increment10_concurrent_edit "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000231',false); begin; update public.activities set title='Modificato durante Review' where id='30000000-0000-0000-0000-000000000231'; select pg_sleep(2); commit;" > "$output_a" &
+first_pid=$!
+for attempt in $(seq 1 60); do
+  updating="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+    "select count(*) from pg_stat_activity where application_name='increment10_concurrent_edit' and wait_event='PgSleep';")"
+  if [ "$updating" = 1 ]; then break; fi
+  if [ "$attempt" -eq 60 ]; then echo 'Modifica attività concorrente non avviata' >&2; exit 1; fi
+  sleep 0.05
+done
+docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000231',false); select public.apply_offline_operation('40000000-0000-0000-0000-000000000231','review_finalize',jsonb_build_object('sprint_id',p.sprint_id,'content',p.content),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.review_test_payload p where sprint_id='20000000-0000-0000-0000-000000000231';" > "$output_b"
+wait "$first_pid"
+if ! grep -q 'review_snapshot_changed' "$output_b"; then echo 'Review non ha rilevato modifica concorrente attività' >&2; exit 1; fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select lifecycle_state from public.sprints where id='20000000-0000-0000-0000-000000000231'),(select count(*) from public.sprint_reviews where sprint_id='20000000-0000-0000-0000-000000000231'),(select count(*) from public.sync_receipts where operation_id='40000000-0000-0000-0000-000000000231');")"
+if [ "$counts" != 'active|0|0' ]; then echo "Review concorrente invalida: $counts" >&2; exit 1; fi
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

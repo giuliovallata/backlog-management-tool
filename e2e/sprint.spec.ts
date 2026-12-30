@@ -11,10 +11,14 @@ async function openBoard(page: Page, withSprint = true) {
   const state = { activities: [{ ...activity }], sprints: withSprint ? [{ ...sprint }] : [] as Array<typeof sprint>,
     links: withSprint ? [...links] : [] as typeof links, savedPoints: null as number | null,
     strategicNodes: [] as Array<Record<string, unknown>>, strategicLinks: [] as Array<Record<string, unknown>>,
+    reviewDrafts: [] as Array<{ sprint_id:string; owner_id:string; content:Record<string,unknown>; revision:number; updated_at:string }>,
+    reviews: [] as Array<Record<string,unknown>>, reviewCandidates: [] as Array<Record<string,unknown>>,
+    reviewSaveCalls: 0, reviewSaveDelayMs: 0,
     sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
     injectTimeConflict: false, timeResolution: null as Record<string, unknown> | null,
     dropReplyAfterApply: false, injectSprintConflict: false, injectPlanningConflict: false, injectSwitchConflict: false,
+    injectReviewConflict: false,
     transitionRequests: [] as Array<Record<string, unknown>> }
   await page.route('https://example.supabase.co/**', async route => {
     const url = new URL(route.request().url())
@@ -28,6 +32,9 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/time_sessions') return json(state.sessions)
     if (url.pathname === '/rest/v1/strategic_nodes') return json(state.strategicNodes)
     if (url.pathname === '/rest/v1/strategic_links') return json(state.strategicLinks)
+    if (url.pathname === '/rest/v1/sprint_review_drafts') return json(state.reviewDrafts)
+    if (url.pathname === '/rest/v1/sprint_reviews') return json(state.reviews)
+    if (url.pathname === '/rest/v1/review_candidates') return json(state.reviewCandidates)
     if (['/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(url.pathname)) return json([])
     if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
       const input = route.request().postDataJSON()
@@ -38,6 +45,45 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/rpc/apply_offline_operation') {
       const input = route.request().postDataJSON()
       if (state.receipts.has(input.p_operation_id)) return json({ status: 'applied' })
+      if (input.p_kind === 'sprint_close') return json({ status:'conflict', reason:'review_required' })
+      if (input.p_kind === 'review_save') {
+        state.reviewSaveCalls += 1
+        if (state.reviewSaveDelayMs) await new Promise(resolve => setTimeout(resolve, state.reviewSaveDelayMs))
+        const draft = state.reviewDrafts.find(item => item.sprint_id === input.p_data.sprint_id)
+        if ((draft?.revision ?? 0) !== input.p_expected.revision) return json({ status:'conflict',reason:'review_draft_changed',remote:draft })
+        if (draft) { draft.content = input.p_data.content; draft.revision += 1 }
+        else state.reviewDrafts.push({ sprint_id:input.p_data.sprint_id, owner_id:userId,
+          content:input.p_data.content, revision:1, updated_at:new Date().toISOString() })
+        state.receipts.add(input.p_operation_id); return json({ status:'applied' })
+      }
+      if (input.p_kind === 'review_abandon') {
+        state.reviewDrafts = state.reviewDrafts.filter(item => item.sprint_id !== input.p_data.sprint_id)
+        state.receipts.add(input.p_operation_id); return json({ status:'applied' })
+      }
+      if (input.p_kind === 'review_finalize') {
+        if (state.injectReviewConflict) { state.injectReviewConflict = false; return json({status:'conflict',reason:'review_snapshot_changed',remote:{sprint_version:2}}) }
+        const draft = state.reviewDrafts.find(item => item.sprint_id === input.p_data.sprint_id)
+        if (!draft || draft.revision !== input.p_expected.revision) return json({ status:'conflict',reason:'review_draft_changed',remote:draft })
+        const target = state.sprints.find(item => item.id === input.p_data.sprint_id)
+        if (!target || target.lifecycle_state !== 'active') return json({status:'conflict',reason:'review_sprint_changed'})
+        const original = structuredClone(state.activities)
+        target.closed_at = new Date().toISOString(); target.lifecycle_state = 'closed'
+        const content = input.p_data.content as {decisions:Record<string,{action:string;fields?:Record<string,unknown>}>;adaptations:Array<{kind:string;id:string;activity_id?:string;fields?:Record<string,unknown>}>;baseline:unknown}
+        state.reviews.push({ sprint_id:target.id,owner_id:userId,content,before_snapshot:{sprint:{...target,closed_at:null},activities:original,sessions:[]},
+          strategy_snapshot:{rows:[]},metrics:{capacity_minutes:480,capacity_sp:5,planned_sp:3,completed_sp:0,actual_seconds:0,total_count:1,completed_count:0,independent_task_estimate_minutes:0},
+          applied_adaptations:content.adaptations,finalized_at:new Date().toISOString() })
+        for (const [id, decision] of Object.entries(content.decisions)) {
+          const activity = state.activities.find(item => item.id === id)
+          if (decision.action === 'refine' && activity) Object.assign(activity,decision.fields)
+          if (decision.action === 'archive' && activity) activity.archived_at = new Date().toISOString()
+          if (['keep','refine'].includes(decision.action)) state.reviewCandidates.push({activity_id:id,sprint_id:target.id,owner_id:userId,review_id:input.p_operation_id,superseded_at:null})
+        }
+        for (const item of content.adaptations) {
+          if (item.kind === 'create') state.activities.push({ ...activity,...item.fields,id:item.id,status:'todo',rank:2048 })
+        }
+        state.reviewDrafts = state.reviewDrafts.filter(item => item.sprint_id !== target.id)
+        state.receipts.add(input.p_operation_id); return json({status:'applied'})
+      }
       if (input.p_kind === 'transition' && state.injectTimeConflict) {
         state.injectTimeConflict = false
         const remoteSession = { id: 'remote-session', owner_id: userId, activity_id: 'remote-task', sprint_id: null,
@@ -190,6 +236,10 @@ test('ENH-010 drop nella stessa colonna e fuori Kanban non scrive; dettaglio e s
   await page.keyboard.press('Escape')
   await page.mouse.up()
   expect(state.transitionRequests).toHaveLength(0)
+  await expect(page.locator('.kanban-card-dragging')).toHaveCount(0)
+  // Let the cancelled drag finish swallowing its synthetic click before using
+  // the independent status control.
+  await page.waitForTimeout(420)
   const statusButton = page.getByRole('button', { name: 'Cambia stato di Story pianificata' })
   await statusButton.click()
   const statusMenu = page.getByRole('group', { name: 'Nuovo stato di Story pianificata' })
@@ -268,12 +318,15 @@ test.describe('ENH-010 Android touch', () => {
       }
       const to = await target.boundingBox()
       if (!to || to.y + to.height / 2 >= 825) throw new Error('La destinazione Done non è stata raggiunta con lo scroll')
+      // The touch is still held at the lower edge: bring the reached column
+      // to the middle before moving the finger, away from the auto-scroll zone.
+      await target.evaluate(element => element.scrollIntoView({ block: 'center' }))
       for (let attempt = 0; attempt < 10; attempt++) {
         const box = await target.boundingBox()
         if (!box) break
-        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: Math.min(725, Math.max(150, box.y + box.height / 2)), id: 1 }] })
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: box.y + box.height / 2, id: 1 }] })
         if ((await target.getAttribute('class'))?.includes('kanban-column-over')) break
-        await page.waitForTimeout(50)
+        await page.waitForTimeout(100)
       }
       await expect(target).toHaveClass(/kanban-column-over/)
     } finally { await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }) }
@@ -447,6 +500,7 @@ test('BUG-009 retry di un conflitto WIP richiede una nuova conferma legata allo 
   state.sessions.push({ id: 'retry-session', owner_id: userId, activity_id: 'retry-a', sprint_id: 's', started_at: new Date(Date.now() - 60000).toISOString(), ended_at: null })
   state.injectSwitchConflict = true
   await page.reload()
+  await expect(page.getByRole('status').first()).toContainText('Online')
   await dragCard(page, 'Task destinazione retry', 'in_progress')
   await page.getByRole('alertdialog').getByRole('button', { name: 'Conferma cambio' }).click()
   await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
@@ -945,7 +999,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.7')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.8')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1077,4 +1131,148 @@ test('logout locale impedisce di riaprire i dati offline senza sessione', async 
   await expect(page.getByRole('heading', { name: 'Accedi' })).toBeVisible()
   await expect(page.getByText('Per il primo accesso o una sessione scaduta serve la connessione.')).toBeVisible()
   await expect(page.getByText('Story pianificata')).toHaveCount(0)
+})
+
+test('Sprint Review desktop: bozza ripresa, Goal e residuo espliciti, storico prima degli adattamenti', async ({ page }) => {
+  const state = await openBoard(page)
+  await expect(page.getByRole('button',{name:'Chiudi Sprint'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await expect(page.getByRole('heading',{name:'Valuta lo Sprint'})).toBeVisible()
+  await page.getByRole('button',{name:'Esci e riprendi dopo'}).click()
+  await page.getByRole('button',{name:/Sprint Review/}).click()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  await page.getByLabel('Esito scelto da te').selectOption('partial')
+  await page.getByLabel('Motivazione manuale').fill('Solo parte della Story completata')
+  await page.getByRole('button',{name:/4\. Residuo/}).click()
+  await page.getByRole('button',{name:'Mantieni'}).click()
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Conferma Review e chiudi Sprint'}).click()
+  await expect.poll(() => state.reviews.length).toBe(1)
+  expect(state.sprints[0].lifecycle_state).toBe('closed')
+  expect(state.reviewCandidates).toHaveLength(1)
+  await page.getByRole('button',{name:'Product Backlog'}).click()
+  await expect(page.getByText('Candidato Planning · Obiettivo settimanale')).toBeVisible()
+  await page.getByRole('button',{name:'Storico'}).click()
+  await expect(page.getByRole('heading',{name:'Sprint Review'})).toBeVisible()
+  await expect(page.getByText('Solo parte della Story completata')).toBeVisible()
+})
+
+test('Sprint Review Android offline: chiusura solo locale fino alla conferma server', async ({ page, context }) => {
+  await page.setViewportSize({width:393,height:852})
+  const state = await openBoard(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  await page.getByLabel('Esito scelto da te').selectOption('not_achieved')
+  await page.getByLabel('Motivazione manuale').fill('Impedimento esterno')
+  await page.getByRole('button',{name:/4\. Residuo/}).click()
+  await page.getByRole('button',{name:'Mantieni'}).click()
+  await expect(page.locator('.sync-indicator')).toContainText('in attesa')
+  await page.evaluate(() => window.dispatchEvent(new Event('pwa-update-available')))
+  await expect(page.getByRole('button',{name:'Aggiorna ora'})).toBeEnabled()
+  await page.reload()
+  await page.getByRole('button',{name:'Riprendi Sprint Review'}).click()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  await expect(page.getByLabel('Esito scelto da te')).toHaveValue('not_achieved')
+  await expect(page.getByLabel('Motivazione manuale')).toHaveValue('Impedimento esterno')
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Conferma Review e chiudi Sprint'}).click()
+  expect(state.reviews).toHaveLength(0)
+  await expect(page.locator('.sync-indicator')).toContainText('in attesa')
+  await context.setOffline(false)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect.poll(() => state.reviews.length).toBe(1)
+  await expect(page.locator('.sync-indicator')).not.toContainText('in attesa')
+})
+
+test('Sprint Review: conflitto remoto blocca la chiusura e richiede una nuova conferma', async ({ page, context }) => {
+  const state = await openBoard(page)
+  await page.evaluate(() => navigator.serviceWorker.ready)
+  await page.reload()
+  await context.setOffline(true)
+  await page.reload()
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  await page.getByLabel('Esito scelto da te').selectOption('partial')
+  await page.getByLabel('Motivazione manuale').fill('Dipendenza aperta')
+  await page.getByRole('button',{name:/4\. Residuo/}).click()
+  await page.getByRole('button',{name:'Mantieni'}).click()
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Conferma Review e chiudi Sprint'}).click()
+  state.injectReviewConflict = true
+  await context.setOffline(false)
+  await page.evaluate(() => window.dispatchEvent(new Event('online')))
+  await expect(page.getByRole('heading',{name:'Conflitti da risolvere (1)'})).toBeVisible()
+  expect(state.sprints[0].lifecycle_state).toBe('active')
+  expect(state.reviews).toHaveLength(0)
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Riapri Review con dati remoti'}).click()
+  await expect(page.getByRole('button',{name:/Sprint Review/})).toBeVisible()
+})
+
+test('Sprint Review: AI simulata propone adattamenti singoli solo nella bozza', async ({ page }) => {
+  const state = await openBoard(page)
+  let calls = 0
+  await page.route('**/api/review', route => {
+    calls += 1
+    return route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({
+      reflections:['Osservazione: lavoro ancora aperto.'],suggestions:[
+        {kind:'create',type:'task',title:'Proposta scartata',description:'Chiarire il contesto'},
+        {kind:'create',type:'task',title:'Azione da valutare',description:'Verificare il blocco'}
+      ]})})
+  })
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await page.getByRole('button',{name:/5\. Adattamenti/}).click()
+  await page.getByRole('button',{name:'Chiedi supporto AI'}).click()
+  await expect(page.getByText('Osservazione: lavoro ancora aperto.')).toBeVisible()
+  await page.locator('.review-item').filter({hasText:'Proposta scartata'}).getByRole('button',{name:'Rifiuta'}).click()
+  page.once('dialog',dialog=>dialog.accept())
+  await page.locator('.review-item').filter({hasText:'Azione da valutare'}).getByRole('button',{name:'Accetta nella bozza'}).click()
+  expect(calls).toBe(1)
+  expect(state.activities.some(item=>item.title==='Azione da valutare')).toBe(false)
+  await expect(page.getByText(/create · Azione da valutare/)).toBeVisible()
+})
+
+test('Sprint Review: annullare archivio o abbandono non cambia Sprint e backlog', async ({ page }) => {
+  const state = await openBoard(page)
+  state.reviewSaveDelayMs = 1200
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await page.getByRole('button',{name:/4\. Residuo/}).click()
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByRole('button',{name:'Archivia',exact:true}).click()
+  await expect(page.getByText('Decisione: Da confermare')).toBeVisible()
+  expect(state.activities[0].archived_at).toBeNull()
+  page.once('dialog',dialog=>dialog.dismiss())
+  await page.getByRole('button',{name:'Abbandona bozza'}).click()
+  await expect(page.getByRole('heading',{name:'Valuta lo Sprint'})).toBeVisible()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  const savesBefore = state.reviewSaveCalls
+  await page.getByLabel('Motivazione manuale').fill('Da completare nella prossima sessione')
+  await expect.poll(()=>state.reviewSaveCalls).toBeGreaterThan(savesBefore)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Abbandona bozza'}).click()
+  await expect(page.getByRole('button',{name:'Sprint Review'})).toBeVisible()
+  await expect.poll(()=>state.reviewDrafts.length,{timeout:10000}).toBe(0)
+  expect(state.sprints[0].lifecycle_state).toBe('active')
+  expect(state.activities[0].archived_at).toBeNull()
+})
+
+test('Sprint Review: abbandono immediato non riaccoda un autosalvataggio ritardato', async ({ page }) => {
+  const state = await openBoard(page)
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  await page.getByRole('button',{name:/2\. Goal/}).click()
+  await page.getByLabel('Motivazione manuale').fill('Nota da abbandonare')
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Abbandona bozza'}).click()
+  await expect(page.getByRole('button',{name:'Sprint Review'})).toBeVisible()
+  await page.waitForTimeout(600)
+  expect(state.reviewDrafts).toHaveLength(0)
+  expect(state.activities[0].archived_at).toBeNull()
+  expect(state.sprints[0].lifecycle_state).toBe('active')
 })

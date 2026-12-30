@@ -1,6 +1,6 @@
 # Backlog Management Tool
 
-Incrementi 1–9 del backlog personale. Include accesso Supabase, Product Backlog e Refinement, Sprint settimanali, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
+Incrementi 1–10 del backlog personale. Include accesso Supabase, Product Backlog e Refinement, Sprint settimanali e Review obbligatoria, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
 
 ## Requisiti
 
@@ -14,7 +14,7 @@ I test automatici simulano tutte le API AI; non richiedono credito OpenAI, Cloud
 ## Database e account
 
 1. Crea un progetto Supabase o avvia Supabase localmente. Disabilita le nuove registrazioni pubbliche nelle impostazioni di Auth prima di usare l'app.
-2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6, `00011` la protezione BUG-009, `00012` il vincolo Ready e `20260101000013_ready_whitespace.sql` corregge BUG-010. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR la `00013` viene applicata soltanto a database locali isolati; nessuna migrazione remota viene eseguita.**
+2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6, `00011` la protezione BUG-009, `00012` il vincolo Ready, `00013` corregge BUG-010 e `20260101000014_sprint_review.sql` aggiunge la Review. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR la `00014` viene applicata soltanto a PostgreSQL locali isolati; nessuna migrazione remota viene eseguita.**
 3. Crea o invita un utente da **Authentication → Users**. Copia il suo UUID, quindi esegui nel SQL Editor amministrativo `insert into public.authorized_users(user_id) values ('UUID_UTENTE');`. Inserisci solo gli account autorizzati. Non mettere UUID personali nei file versionati.
 4. Copia `.env.example` in `.env.local` e imposta URL del progetto e chiave **publishable/anon** dalla console Supabase. Non usare mai la chiave service role nel browser.
 
@@ -29,7 +29,7 @@ npm ci
 npm run dev
 ```
 
-Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–9; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
+Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–10; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
 
 ```bash
 npm run lint
@@ -52,7 +52,7 @@ Con un database configurato, accedi con l'account autorizzato. Crea una Story, u
 2. Dal Product Backlog aggiungi una Story stimata, poi un Subtask stimato e un Task indipendente stimato. Il Subtask richiede la Story nello stesso Sprint. Controlla che il suo tempo stimato non aumenti le ore dei Task indipendenti né gli SP. Un'attività senza stima non si pianifica. Un'attività In Progress va fermata prima dell'aggiunta. Il superamento capacità mostra un avviso e può essere confermato.
 3. Cambia stato dalla Kanban e dalla scheda attività. Avvia un'attività, poi prova ad avviarne un'altra da un secondo dispositivo. Annulla la prima conferma e verifica che nulla cambi; conferma la seconda e controlla che la precedente torni To Do, la sua sessione si chiuda e ne inizi una nuova. Il server serializza le transizioni e verifica che l'attività corrente non sia cambiata tra proposta e conferma.
 4. Chiudi la PWA o spegni lo schermo mentre un'attività è In Progress. Riapri e verifica il tempo trascorso usando i timestamp persistenti. Prova To Do, Blocked e Done, poi la ripresa. Controlla durata e totale nelle sessioni, e il totale Story come tempo diretto più Subtask.
-5. Chiudi lo Sprint. Le attività incomplete sono segnalate e non passano automaticamente al successivo. Dall'Incremento 6, se ci sono attività In Progress, cambiane esplicitamente lo stato prima della chiusura: la richiesta di chiusura non ferma timer. Modifica o archivia poi un'attività e verifica che titoli, stati, associazioni e metriche finali nello storico restino quelli della chiusura. Crea infine un nuovo Sprint.
+5. Dall'Incremento 10, apri la Sprint Review per chiudere lo Sprint. Decidi su ogni attività incompleta: nessuna passa automaticamente al successivo. Cambia esplicitamente lo stato delle attività In Progress e ferma i timer prima della conferma finale. Modifica o archivia poi un'attività e verifica che titoli, stati, associazioni, Review e metriche finali nello storico restino quelli della chiusura. Crea infine un nuovo Sprint.
 6. Ripeti i controlli desktop e Android reali. Verifica RLS con un account non autorizzato. Le prove locali automatiche non sostituiscono queste verifiche sul progetto Supabase configurato.
 
 ### Riprova di BUG-002 e TECH-004
@@ -247,3 +247,32 @@ La migrazione additiva `00012` crea un predicato Ready privato e un trigger `BEF
 L'approvazione del Product Owner, Android fisico, due dispositivi reali, backup/ripristino Preview e provider AI reale restano verifiche manuali. I test locali usano esclusivamente API simulate e un database isolato.
 
 Verifiche locali della 0.1.7 con BUG-010: lint e typecheck superati; **91/91 unit test**, `npm run test:db` superato su PostgreSQL 16 effimero con RLS/RPC, upgrade `00011`→`00012`→`00013` e `00012`→`00013`, rifiuto di insert/update non Ready e concorrenza Refinement/Sprint; **63/63 E2E** con `CHROMIUM_PATH=/usr/bin/chromium npm run test:e2e -- --workers=1` e API simulate; build PWA e Pages Functions superate. Nessuna migrazione remota né chiamata AI a pagamento è stata eseguita.
+
+## Incremento 10: Sprint Review (Issue #27)
+
+La candidata **0.1.8** apre **Sprint Review** dentro lo Sprint Active. Il riepilogo usa solo metriche deterministiche della composizione corrente: capacità e tempo effettivo, SP delle sole Story (senza credito parziale), attività Done e non Done, Task e Subtask separati. Goal assente significa esito “Non definito”; con Goal serve una valutazione manuale e una motivazione. I KR collegati, anche ereditati dai Subtask, sono mostrati una volta per ID e raggruppati per Objective: il loro valore è quello osservato, senza attribuzione automatica alla Review. Ogni attività incompleta richiede una decisione esplicita: Mantieni, Rifinisci o Archivia. La Review consente anche adattamenti aggiuntivi confermati individualmente; fino alla finalizzazione rimangono in bozza.
+
+La bozza è una sola per proprietario e Sprint, si salva tramite la coda IndexedDB e si sincronizza tra dispositivi. **Esci e riprendi dopo** la conserva; **Abbandona bozza** la elimina con conferma senza cambiare Sprint o backlog. Se Goal, composizione, attività, sessioni o dati strategici pertinenti cambiano, la Review richiede aggiornamento e nuova conferma. La chiusura offline è solo locale e resta in attesa; il server verifica nuovamente tutti gli invarianti e serializza la finalizzazione. Un conflitto mantiene la bozza e richiede una nuova decisione, mentre le operazioni indipendenti possono continuare. Con timer o attività In Progress occorre prima effettuare un cambio di stato esplicito tramite il flusso esistente.
+
+La migrazione additiva `00014` aggiunge `sprint_review_drafts`, `sprint_reviews` e `review_candidates`, con RLS di sola lettura per proprietario autorizzato; le scritture passano dalla RPC protetta. Blocca la vecchia `close_sprint`, il replay `sprint_close` e la modifica diretta di `closed_at`. La finalizzazione salva in una transazione lo snapshot integrale **prima** degli adattamenti (attività, descrizioni/AC, stime, gerarchia, link, sessioni, metriche e strategia osservata), poi chiude lo Sprint e applica le modifiche confermate. La ricevuta rende il retry idempotente. Il candidato carryover è solo una label informativa nel Product Backlog, riferita allo Sprint di provenienza; scompare alla pianificazione successiva, al Done/archivio o dopo una Review successiva, senza creare il prossimo Sprint né bypassare la DoR. Gli Sprint chiusi prima della `00014` mostrano “Review non disponibile” e conservano lo storico originale.
+
+L'assistente della Review è facoltativo e solo online: `/api/review` ricostruisce lato server il contesto autorizzato, usa l'allowlist, il budget testuale e la contabilizzazione esistenti, e valida proposte strutturate. Ogni suggerimento può essere rifiutato, modificato o accettato **solo nella bozza**; non decide Goal, SP, ore, stato o valori KR. `AI_ENABLED=false` resta il default. I test usano risposte simulate e non contattano un provider a pagamento.
+
+### Upgrade e ripristino isolati
+
+1. Esporta da una copia **isolata** della 0.1.7 schema, dati, versioni migrazioni e conteggi di attività, Sprint, associazioni, sessioni, ricevute e audit. Annota anche gli Sprint Closed preesistenti. Non usare dati di produzione nei test automatici.
+2. Ripristina la copia in un secondo database locale, applica soltanto `00014` dopo `00013` e verifica che righe e metriche precedenti non siano cambiate. `npm run test:db` ripete il percorso da zero e quello legacy su PostgreSQL 16 effimero, con RLS/RPC, concorrenza, idempotenza e rollback atomico.
+3. Se l'upgrade isolato fallisce, interrompi i client di prova e ripristina il backup completo nel database di prova. Non effettuare rollback parziali con code offline pendenti. L'applicazione della migrazione in Preview richiede una decisione operativa separata; questi comandi non modificano ambienti remoti.
+
+### Checklist unica di validazione in Preview isolata
+
+1. Dopo un deployment Preview separatamente autorizzato, verifica **Informazioni sull’app → Versione 0.1.8** su desktop e Android reali. Con la PWA precedente accoda una decisione Review offline, aggiorna l'app e controlla che bozza e coda restino, poi sincronizzino una sola volta.
+2. In uno Sprint Active apri Review, verifica risultati, gerarchia e KR senza duplicati. Esci e riapri, anche da un secondo dispositivo; abbandona una bozza e verifica che Sprint e backlog restino invariati. Prova Sprint vuoto e Goal assente.
+3. Con Goal presente, prova tutti e tre gli esiti e la motivazione obbligatoria. Per Story parziale e Subtask individuali prova Mantieni, Rifinisci (AC e stima manuale, stesso ID/link/sessioni) e Archivia con annullamento e conferma; prova nuovi Story/Task e modifiche aggiuntive, senza pianificazione automatica. Verifica candidati carryover e DoR al successivo Planning.
+4. Prova un timer In Progress: chiusura bloccata finché non cambi esplicitamente stato; verifica WIP 1, timer precedente e nessuna scrittura dopo annullamento. Dalla conferma finale controlla snapshot precedente agli adattamenti, Goal, decisioni, metriche e KR nello storico anche dopo modifiche/archivio successivi. Uno Sprint Closed precedente alla `00014` deve mostrare “Review non disponibile”.
+5. Da due dispositivi modifica Goal, link, stato, stima, AC, sessione o KR durante una Review: deve richiedere nuova conferma. Prova due finalizzazioni concorrenti, risposta persa, retry e finalizzazione offline con conflitto: una sola Review finale, nessun adattamento parziale né falsa conferma remota. Verifica RLS e tentativi di `close_sprint`, `sprint_close` e update diretto con utente autorizzato, secondo utente e account fuori allowlist nel progetto Preview.
+6. Se l'uso AI in Preview viene **autorizzato separatamente**, prova proposte singole, editing/rifiuto e budget esaurito, senza stime o esito Goal automatici; offline il percorso manuale deve restare disponibile. Nessuna chiamata a pagamento è parte di questa PR.
+
+L'approvazione del Product Owner, RLS/PostgREST ospitati, Android fisico, concorrenza su due dispositivi reali, backup/ripristino Preview e l'eventuale AI reale restano verifiche manuali. I test locali non sostituiscono queste prove.
+
+Verifiche locali della candidata 0.1.8: lint e typecheck superati; **101/101 unit test**; `npm run test:db` superato su PostgreSQL 16 effimero con migrazioni fino a `00014`, upgrade legacy, RLS/RPC, idempotenza, rollback e concorrenza; **69/69 E2E** con Chromium e API simulate; build PWA superata con URL Supabase e chiave pubblica di prova, build Pages Functions superata. Nessuna migrazione remota o chiamata AI a pagamento è stata eseguita.

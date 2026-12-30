@@ -167,3 +167,19 @@
 .refinement-suggestion textarea{min-height:4rem}
 .refinement-editor>.actions,.refinement-suggestion .actions{flex-wrap:wrap}
 @media(max-width:750px){.refinement-layout{grid-template-columns:1fr}.refinement-list{max-height:19rem}.refinement-editor{padding:.9rem}.refinement .heading .actions{width:100%}.refinement-line{flex-wrap:wrap}.refinement-line input{flex:1 1 11rem}.refinement-child .refinement-line button{min-width:2.5rem}.refinement-editor>.actions button{flex:1 1 10rem}}
+
+/* Incremento 10: Review nello Sprint, leggibile anche su schermi stretti. */
+.review-panel,.review-history{display:grid;gap:1rem;margin:1rem 0;padding:1.15rem;border:1px solid #bfdbfe;border-radius:13px;background:#f8fbff}
+.review-panel section{display:grid;gap:.7rem;min-width:0}
+.review-panel h2,.review-history h2{font-size:1.3rem}
+.review-panel h3{font-size:1.1rem}
+.review-panel h4{font-weight:750}
+.review-steps{display:flex;gap:.4rem;flex-wrap:wrap}
+.review-steps button{font-size:.82rem;padding:.5rem .7rem}
+.review-item{display:grid;gap:.4rem;padding:.85rem;border:1px solid #d5e0ed;border-radius:10px;background:white;overflow-wrap:anywhere}
+.review-item .actions,.review-panel .actions{flex-wrap:wrap}
+.review-editor{max-width:45rem;padding:.9rem;background:white;border:1px solid #d5e0ed;border-radius:10px}
+.review-history details summary{cursor:pointer;font-weight:700}
+.review-history li,.review-panel li{margin:.4rem 0;overflow-wrap:anywhere}
+.carryover-badge{background:#e0e7ff!important;color:#3730a3!important}
+@media(max-width:650px){.review-panel,.review-history{padding:.85rem}.review-steps{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}.review-steps button{width:100%}.review-panel .actions button{flex:1 1 9rem}}

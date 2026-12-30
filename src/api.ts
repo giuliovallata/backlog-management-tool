@@ -5,6 +5,7 @@ import { changedActivityFields } from './offline/model'
 import { OfflineClient } from './offline/client'
 import type { StrategicNode, StrategySnapshot } from './strategy'
 import { readyIssue } from './readiness'
+import type { ReviewContent, ReviewDraft, FinalReview, ReviewCandidate } from './review'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -17,6 +18,9 @@ export async function listSprints(): Promise<Sprint[]> { return offlineClient?.s
 export async function listSprintActivities(): Promise<SprintActivity[]> { return offlineClient?.snapshot().links ?? [] }
 export async function listSessions(): Promise<TimeSession[]> { return offlineClient?.snapshot().sessions ?? [] }
 export async function listStrategy(): Promise<StrategySnapshot> { return offlineClient?.snapshot().strategy ?? { nodes: [], strategicLinks: [], strategicUpdates: [] } }
+export function listReviewDrafts(): ReviewDraft[] { return offlineClient?.snapshot().reviewDrafts ?? [] }
+export function listReviews(): FinalReview[] { return offlineClient?.snapshot().reviews ?? [] }
+export function listReviewCandidates(): ReviewCandidate[] { return offlineClient?.snapshot().reviewCandidates ?? [] }
 
 function requireClient(): OfflineClient {
   if (!offlineClient) throw new Error('Supabase non configurato')
@@ -107,13 +111,14 @@ export async function regularizeLegacyWip(resumeId: string | null): Promise<void
   if (error) throw error
   await client.sync()
 }
-export type CloseResult = { closed?: boolean }
-export async function closeSprint(sprintId: string): Promise<CloseResult> {
-  const client = requireClient()
-  const activeCount = client.snapshot().sessions.filter(item => item.sprint_id === sprintId && !item.ended_at).length
-  if (activeCount || client.snapshot().activities.some(item => item.status === 'in_progress' && !item.archived_at)) throw new Error('Ferma le attività In Progress prima di chiudere lo Sprint')
-  await client.enqueue('sprint_close', { id: sprintId, at: new Date().toISOString() })
-  return { closed: true }
+export async function saveReview(sprintId: string, content: ReviewContent): Promise<void> {
+  await requireClient().enqueue('review_save', { sprint_id: sprintId, content: structuredClone(content) })
+}
+export async function abandonReview(sprintId: string): Promise<void> {
+  await requireClient().enqueue('review_abandon', { sprint_id: sprintId })
+}
+export async function finalizeReview(sprintId: string, content: ReviewContent): Promise<void> {
+  await requireClient().enqueue('review_finalize', { sprint_id: sprintId, content: structuredClone(content), at: new Date().toISOString() })
 }
 export async function createStrategicNode(fields: Omit<StrategicNode, 'id' | 'owner_id' | 'archived_at' | 'created_at' | 'updated_at' | 'sync_version'>, ownerId: string): Promise<string> {
   const id = crypto.randomUUID()

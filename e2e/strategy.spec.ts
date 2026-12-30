@@ -18,6 +18,7 @@ async function open(page: Page) {
     if(path==='/rest/v1/strategic_links')return reply(state.links)
     if(path==='/rest/v1/strategic_updates')return reply(state.updates)
     if(path==='/rest/v1/strategic_changes')return reply(state.changes)
+    if(['/rest/v1/sprint_review_drafts','/rest/v1/sprint_reviews','/rest/v1/review_candidates'].includes(path))return reply([])
     if(path==='/rest/v1/rpc/apply_strategic_operation'){
       const op=route.request().postDataJSON();state.ops.push(op.p_kind)
       if(op.p_kind==='strategy_create')state.nodes.push({...op.p_data.fields,id:op.p_data.id,owner_id:owner,archived_at:null,

@@ -17,6 +17,7 @@ import { transitionConfirmation, useTransitionConfirmation } from './TransitionC
 import StrategicLabels from './StrategicLabels'
 import RefinementPanel from './RefinementPanel'
 import { readyIssue } from './readiness'
+import { activeCandidates } from './review'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
@@ -306,9 +307,11 @@ export default function App() {
   function backlogCard(item: Activity, index: number, siblings: Activity[]) {
     const children = item.type === 'story' ? orderedChildren(items, item.id) : []
     const expanded = expandedStories.includes(item.id)
+    const candidate = activeCandidates(offlineClient?.snapshot?.() ?? { activities:items, sprints, links, sessions }).find(row => row.activity_id === item.id)
+    const sourceSprint = candidate ? sprints.find(sprint => sprint.id === candidate.sprint_id) : null
     return <article className="card" key={item.id}>
       <div className="card-row"><button type="button" className="card-open" aria-label={`Apri dettaglio ${item.title}`} onClick={() => setEditor(item)}>
-        <span className="badges"><span>{typeLabels[item.type]}</span>{item.type === 'story' && <span className={readyIssue(item) ? 'not-ready-badge' : 'ready-badge'}>{readyIssue(item) ? 'Da rifinire' : 'Ready'}</span>}{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}</span>
+        <span className="badges"><span>{typeLabels[item.type]}</span>{item.type === 'story' && <span className={readyIssue(item) ? 'not-ready-badge' : 'ready-badge'}>{readyIssue(item) ? 'Da rifinire' : 'Ready'}</span>}{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}{candidate && <span className="carryover-badge">Candidato Planning · {sourceSprint?.goal || sourceSprint?.starts_on || 'Sprint precedente'}</span>}</span>
         <span className="card-title" role="heading" aria-level={3}>{item.title}</span><StrategicLabels activity={item} strategy={strategy}/>
         {item.description && <span className="description">{item.description}</span>}{item.due_date && <span className="card-due">Scadenza {item.due_date}</span>}
       </button><div className="card-actions">
