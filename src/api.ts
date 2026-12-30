@@ -4,6 +4,7 @@ import type { Sprint, SprintActivity, SprintInput, TimeSession } from './sprint'
 import { changedActivityFields } from './offline/model'
 import { OfflineClient } from './offline/client'
 import type { StrategicNode, StrategySnapshot } from './strategy'
+import { readyIssue } from './readiness'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -74,6 +75,10 @@ export async function transitionActivity(activityId: string, status: string, con
   const sprint = snapshot.sprints.find(item => item.lifecycle_state === 'active' || !item.lifecycle_state && !item.closed_at)
   if (!sprint) throw new Error('Crea o attiva uno Sprint prima di cambiare stato')
   const include = !snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === activityId)
+  if (include && target.type === 'story') {
+    const issue = readyIssue(target)
+    if (issue) throw new Error(issue)
+  }
   if (status === 'in_progress' && current && current.id !== activityId &&
     !snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === current.id)) {
     throw new Error(`Includi prima “${current.title}” nello Sprint attivo per cambiare attività`)

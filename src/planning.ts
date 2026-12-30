@@ -1,11 +1,18 @@
 import type { Activity } from './domain'
 import { sprintState, type Sprint, type SprintMetrics } from './sprint'
+import { readyIssue } from './readiness'
+
+export { descriptionSections } from './readiness'
 
 export function manualPlanningIssue(activity: Activity, sprint: Sprint | undefined, plannedIds: ReadonlySet<string>): string | null {
   if (!sprint || sprintState(sprint) !== 'active') return 'Crea o attiva uno Sprint prima di pianificare.'
   if (activity.archived_at) return 'Attività archiviata: non pianificabile.'
   if (plannedIds.has(activity.id)) return 'Attività già presente nello Sprint.'
   if (activity.status === 'in_progress') return 'Ferma prima l’attività In Progress.'
+  if (activity.type === 'story') {
+    const issue = readyIssue(activity)
+    if (issue) return issue
+  }
   if (activity.type === 'story' && activity.estimate_points === null) return 'Inserisci la stima in SP nella scheda prima di pianificare.'
   if (activity.type !== 'story' && activity.estimate_minutes === null) return 'Inserisci la stima in ore e minuti nella scheda prima di pianificare.'
   if (activity.type === 'subtask' && !plannedIds.has(activity.parent_id ?? '')) return 'Aggiungi prima la User Story allo stesso Sprint.'
@@ -19,10 +26,4 @@ export function planningImpact(activities: Activity[], metrics: SprintMetrics) {
   const taskMinutes = metrics.independent_task_estimate_minutes + addedMinutes
   return { addedSp, addedMinutes, plannedSp, taskMinutes,
     exceeds: plannedSp > metrics.capacity_sp || taskMinutes > metrics.capacity_minutes }
-}
-
-export function descriptionSections(description: string): { summary: string; criteria: string } {
-  const match = /(?:^|\n)(?:Criteri di accettazione|Acceptance Criteria)\s*:/i.exec(description)
-  if (!match || match.index === undefined) return { summary: description.trim(), criteria: '' }
-  return { summary: description.slice(0, match.index).trim(), criteria: description.slice(match.index + match[0].length).trim() }
 }

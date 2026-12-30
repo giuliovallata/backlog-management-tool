@@ -138,3 +138,32 @@
 .strategy-selection-summary{padding:.65rem;background:#eff6ff;border-radius:9px}
 .strategy-selection-summary .actions,.activity-kr-picker .actions{flex-wrap:wrap}
 @media(max-width:650px){.strategy-node{grid-template-columns:auto minmax(0,1fr)}.strategy-node-open{width:100%;justify-self:stretch}.activity-kr-option{align-items:flex-start}}
+
+/* Incremento 9: Refinement nel Product Backlog. */
+.badges .ready-badge,.ready-badge{background:#dcfce7;color:#166534}
+.badges .not-ready-badge{background:#fff7e6;color:#92400e}
+.refinement{display:grid;gap:1rem}
+.refinement .heading{margin-bottom:.4rem}
+.refinement-summary{padding:.75rem 1rem;background:#eff6ff;border-radius:10px;color:#1e3a8a;font-size:.88rem}
+.refinement-layout{display:grid;grid-template-columns:minmax(15rem,19rem) minmax(0,1fr);gap:1rem;align-items:start}
+.refinement-list{display:grid;gap:.55rem;max-height:70vh;overflow:auto}
+.refinement-story{display:grid;text-align:left;gap:.4rem;width:100%;padding:.85rem 1rem;color:#142033;overflow-wrap:anywhere}
+.refinement-story:hover,.refinement-story.selected{background:#eff6ff;filter:none;border-color:#60a5fa}
+.refinement-story>span:not(.kr-labels){font-size:.8rem;color:#475569}
+.refinement-editor{display:grid;gap:1rem;min-width:0;background:#fff;border:1px solid #e2e8f0;border-radius:13px;padding:1.2rem}
+.refinement-editor h2{font-size:1.25rem;font-weight:750}
+.refinement-editor fieldset{display:grid;gap:.7rem;min-width:0;border:1px solid #cbd5e1;border-radius:10px;padding:.9rem}
+.refinement-editor legend{font-weight:750;padding:0 .25rem}
+.refinement-line{display:flex;align-items:center;gap:.5rem;min-width:0}
+.refinement-line input{min-width:0}
+.refinement-line button{flex-shrink:0}
+.refinement-child{display:grid;gap:.6rem;min-width:0;padding:.85rem}
+.refinement-child .refinement-line strong{margin-right:auto}
+.refinement-ai{display:grid;gap:.55rem;border-top:1px solid #e2e8f0;padding-top:1rem}
+.refinement-ai h3{font-weight:750}
+.refinement-ai p{font-size:.86rem;color:#475569}
+.refinement-ai>button{justify-self:start}
+.refinement-suggestion{display:grid;gap:.5rem;padding:.85rem}
+.refinement-suggestion textarea{min-height:4rem}
+.refinement-editor>.actions,.refinement-suggestion .actions{flex-wrap:wrap}
+@media(max-width:750px){.refinement-layout{grid-template-columns:1fr}.refinement-list{max-height:19rem}.refinement-editor{padding:.9rem}.refinement .heading .actions{width:100%}.refinement-line{flex-wrap:wrap}.refinement-line input{flex:1 1 11rem}.refinement-child .refinement-line button{min-width:2.5rem}.refinement-editor>.actions button{flex:1 1 10rem}}

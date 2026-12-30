@@ -4,7 +4,7 @@ import type { Activity } from '../domain'
 
 const owner = '00000000-0000-0000-0000-000000000071'
 const story: Activity = {
-  id: 'a', owner_id: owner, title: 'Story', description: '', type: 'story', parent_id: null,
+  id: 'a', owner_id: owner, title: 'Story', description: 'Risultato\nAcceptance Criteria:\n- Esito verificabile', type: 'story', parent_id: null,
   priority: 'high', rank: 1024, status: 'todo', estimate_points: 5, estimate_minutes: null,
   due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1
 }
@@ -101,6 +101,25 @@ describe('proiezione locale offline', () => {
     expect(after.sessions).toMatchObject([{ activity_id: 'child', sprint_id: 's' }])
     expect(after.activities.find(item => item.id === story.id)?.status).toBe('todo')
     expect(() => applyOperation({ ...active, sprints: [] }, compound)).toThrow('Crea o attiva uno Sprint')
+  })
+
+  it('blocca ogni nuova inclusione di Story non Ready senza mutare link, WIP o sessioni', () => {
+    for (const description of ['', 'Risultato\nAcceptance Criteria:\n\t', '- * 2)\nAcceptance Criteria:\n- Risultato']) {
+      const notReady = { ...story, description }
+      const active: Snapshot = { activities: [notReady], sprints: [{ id: 's', owner_id: owner,
+        starts_on: '2026-03-02', ends_on: '2026-03-08', goal: null, capacity_minutes: 480, capacity_sp: 8,
+        closed_at: null, closed_metrics: null, created_at: '', updated_at: '', lifecycle_state: 'active' }], links: [], sessions: [] }
+      const before = JSON.stringify(active)
+      for (const kind of ['sprint_add', 'sprint_add_draft', 'in_progress_include'] as const) {
+        const state = kind === 'sprint_add_draft' ? { ...active, sprints: active.sprints.map(item => ({ ...item, lifecycle_state: 'draft' as const })) } :
+          kind === 'in_progress_include' ? { ...active, activities: [{ ...notReady, status: 'in_progress' as const }] } : active
+        expect(() => applyOperation(state, makeOperation(state, kind, { sprint_id: 's', activity_id: 'a' }))).toThrow('Story da rifinire')
+      }
+      const transition = makeOperation(active, 'transition', { activity_id: 'a', status: 'in_progress',
+        include_sprint_id: 's', at: '2026-03-02T10:00:00Z', new_session_id: 'new-session' })
+      expect(() => applyOperation(active, transition)).toThrow('Story da rifinire')
+      expect(JSON.stringify(active)).toBe(before)
+    }
   })
 
   it('riordina i Subtask indipendentemente da Story e priorità', () => {
