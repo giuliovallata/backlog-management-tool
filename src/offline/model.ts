@@ -3,12 +3,14 @@ import { entriesForSprint, sprintState, type Sprint, type SprintActivity, type S
 import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot } from '../strategy'
 import { readyIssue } from '../readiness'
 import { reviewBaseline, reviewIssue, reviewMetrics, reviewStrategy, type FinalReview, type ReviewCandidate, type ReviewContent, type ReviewDraft, type ReviewAdaptation } from '../review'
+import { initialPlanSnapshot, planningBaseline, planningIssue, samePlanningContent, type InitialPlan, type PlanningContent, type PlanningDraft, type SprintReplan } from '../sprintPlanning'
 
 export type Snapshot = {
   activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot;
   reviewDrafts?: ReviewDraft[]; reviews?: FinalReview[]; reviewCandidates?: ReviewCandidate[]
+  planningDrafts?: PlanningDraft[]; initialPlans?: InitialPlan[]; replans?: SprintReplan[]
 }
-export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy(), reviewDrafts: [], reviews: [], reviewCandidates: [] })
+export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy(), reviewDrafts: [], reviews: [], reviewCandidates: [], planningDrafts: [], initialPlans: [], replans: [] })
 
 export type OperationKind =
   | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder' | 'subtask_reorder'
@@ -18,6 +20,7 @@ export type OperationKind =
   | 'strategy_create' | 'strategy_update' | 'strategy_archive' | 'strategy_restore' | 'strategy_value'
   | 'strategy_link_add' | 'strategy_link_remove'
   | 'review_save' | 'review_abandon' | 'review_finalize'
+  | 'planning_save' | 'planning_abandon' | 'planning_activate' | 'planning_replan'
 
 export type SyncOperation = {
   id: string; kind: OperationKind; data: Record<string, unknown>; expected: Record<string, unknown>
@@ -117,6 +120,13 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
   } else if (kind === 'review_save' || kind === 'review_abandon' || kind === 'review_finalize') {
     expected.revision = snapshot.reviewDrafts?.find(item => item.sprint_id === data.sprint_id)?.revision ?? 0
     if (kind === 'review_finalize') expected.baseline = reviewBaseline(snapshot, requireSprint(snapshot, String(data.sprint_id)))
+  } else if (kind === 'planning_save' || kind === 'planning_abandon' || kind === 'planning_activate') {
+    expected.revision = snapshot.planningDrafts?.[0]?.revision ?? 0
+    if (kind === 'planning_activate') expected.baseline = planningBaseline(snapshot)
+  } else if (kind === 'planning_replan') {
+    expected.sprint_version = version(requireSprint(snapshot, String(data.sprint_id)))
+    expected.activities = (data.changes as Array<{activity_id:string}>).map(item => ({id:item.activity_id,
+      version:version(requireActivity(snapshot,item.activity_id))})).sort((a,b) => a.id.localeCompare(b.id))
   }
   return { id, kind, data, expected, createdAt: new Date().toISOString(), status: 'pending' }
 }
@@ -129,7 +139,64 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   const next = structuredClone(snapshot)
   const data = op.data
   const now = typeof data.at === 'string' ? data.at : op.createdAt
-  if (op.kind === 'review_save') {
+  if (op.kind === 'planning_save') {
+    const content = data.content as PlanningContent
+    if (!content?.baseline || !Array.isArray(content.selected_ids)) throw new Error('Bozza Planning non valida')
+    const drafts = next.planningDrafts ??= []
+    if (drafts[0]) { drafts[0].content = structuredClone(content); drafts[0].revision++; drafts[0].updated_at = now }
+    else drafts.push({ owner_id: next.activities[0]?.owner_id ?? String(data.owner_id), content:structuredClone(content), revision:1, updated_at:now })
+  } else if (op.kind === 'planning_abandon') {
+    next.planningDrafts = []
+  } else if (op.kind === 'planning_activate') {
+    const content=data.content as PlanningContent
+    if (!next.planningDrafts?.[0] || !samePlanningContent(next.planningDrafts[0].content,content)) throw new Error('Bozza Planning cambiata')
+    const issue=planningIssue(next,content)
+    if (issue) throw new Error(issue)
+    const owner=next.planningDrafts[0].owner_id
+    let sprint=content.target_sprint_id ? requireSprint(next,content.target_sprint_id) : null
+    if (!sprint) {
+      sprint={ id:String(data.new_sprint_id), owner_id:owner, starts_on:content.starts_on, ends_on:content.ends_on,
+        goal:content.goal.trim(), capacity_minutes:content.capacity_minutes, capacity_sp:content.capacity_sp,
+        closed_at:null,closed_metrics:null,created_at:now,updated_at:now,sync_version:1,lifecycle_state:'draft' }
+      next.sprints.push(sprint)
+    }
+    Object.assign(sprint,nextVersion(sprint),{ starts_on:content.starts_on,ends_on:content.ends_on,goal:content.goal.trim(),
+      capacity_minutes:content.capacity_minutes,capacity_sp:content.capacity_sp,lifecycle_state:'active',updated_at:now })
+    for (const id of content.selected_ids) if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===id)) {
+      next.links.push({ sprint_id:sprint.id,activity_id:id,owner_id:owner,added_at:now,closed_snapshot:null })
+      expireCandidate(next,id,now)
+    }
+    next.initialPlans ??= []
+    next.initialPlans.push({ sprint_id:sprint.id,owner_id:owner,snapshot:initialPlanSnapshot(next,sprint,content),activated_at:now })
+    next.planningDrafts=[]
+  } else if (op.kind === 'planning_replan') {
+    const sprint=requireSprint(next,String(data.sprint_id))
+    if (sprintState(sprint)!=='active') throw new Error('Sprint non attivo')
+    const remaining=Number(data.remaining_minutes)
+    if (!Number.isSafeInteger(remaining) || remaining<0) throw new Error('Capacità residua non valida')
+    const changes=data.changes as SprintReplan['changes']
+    if (!Array.isArray(changes)) throw new Error('Adattamenti non validi')
+    for (const change of changes) {
+      const activity=requireActivity(next,change.activity_id)
+      if (change.action==='remove') {
+        if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) throw new Error('Appartenenza Sprint cambiata')
+        if (activity.status==='in_progress' || next.sessions.some(item => item.activity_id===activity.id && !item.ended_at)) throw new Error('Ferma prima il timer')
+        if (activity.type==='story' && next.links.some(link => link.sprint_id===sprint.id && next.activities.some(item => item.id===link.activity_id && item.parent_id===activity.id && !changes.some(row => row.activity_id===link.activity_id && row.action==='remove')))) throw new Error('Rimuovi prima i Subtask')
+        next.links=next.links.filter(link => !(link.sprint_id===sprint.id && link.activity_id===activity.id))
+      } else if (change.action==='add') {
+        if (next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) throw new Error('Appartenenza Sprint cambiata')
+        if (activity.type==='story') { const issue=readyIssue(activity); if (issue) throw new Error(issue) }
+        if (activity.archived_at || (activity.type==='story' ? activity.estimate_points===null : activity.estimate_minutes===null) ||
+          activity.type==='subtask' && !next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.parent_id)) throw new Error('Attività non pianificabile')
+        if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) next.links.push({ sprint_id:sprint.id,activity_id:activity.id,owner_id:activity.owner_id,added_at:now,closed_snapshot:null })
+      } else throw new Error('Adattamento non valido')
+    }
+    next.replans ??= []
+    next.replans.push({ id:op.id,operation_id:op.id,sprint_id:sprint.id,owner_id:sprint.owner_id,
+      previous_remaining_minutes:next.replans.filter(item => item.sprint_id===sprint.id).at(-1)?.remaining_minutes ?? null,
+      remaining_minutes:remaining,changes:structuredClone(changes),source:String(data.source) as SprintReplan['source'],created_at:now })
+    Object.assign(sprint,nextVersion(sprint),{updated_at:now})
+  } else if (op.kind === 'review_save') {
     const sprint = requireSprint(next, String(data.sprint_id))
     if (sprintState(sprint) !== 'active') throw new Error('Review disponibile solo per Sprint attivo')
     const content = data.content as ReviewContent

@@ -6,6 +6,7 @@ import { OfflineClient } from './offline/client'
 import type { StrategicNode, StrategySnapshot } from './strategy'
 import { readyIssue } from './readiness'
 import type { ReviewContent, ReviewDraft, FinalReview, ReviewCandidate } from './review'
+import type { PlanningContent } from './sprintPlanning'
 
 const url = import.meta.env.VITE_SUPABASE_URL
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY || import.meta.env.VITE_SUPABASE_ANON_KEY
@@ -119,6 +120,16 @@ export async function abandonReview(sprintId: string): Promise<void> {
 }
 export async function finalizeReview(sprintId: string, content: ReviewContent): Promise<void> {
   await requireClient().enqueue('review_finalize', { sprint_id: sprintId, content: structuredClone(content), at: new Date().toISOString() })
+}
+export async function savePlanning(content: PlanningContent, ownerId: string): Promise<void> {
+  await requireClient().enqueue('planning_save',{ owner_id:ownerId,content:structuredClone(content) })
+}
+export async function abandonPlanning(): Promise<void> { await requireClient().enqueue('planning_abandon',{}) }
+export async function activatePlanning(content: PlanningContent): Promise<void> {
+  await requireClient().enqueue('planning_activate',{ content:structuredClone(content),new_sprint_id:content.target_sprint_id ?? crypto.randomUUID() })
+}
+export async function saveReplan(sprintId: string, remainingMinutes: number, changes: Array<{activity_id:string;action:'remove'|'add'}>, source: 'manual'|'assistant'='manual'): Promise<void> {
+  await requireClient().enqueue('planning_replan',{ sprint_id:sprintId,remaining_minutes:remainingMinutes,changes,source })
 }
 export async function createStrategicNode(fields: Omit<StrategicNode, 'id' | 'owner_id' | 'archived_at' | 'created_at' | 'updated_at' | 'sync_version'>, ownerId: string): Promise<string> {
   const id = crypto.randomUUID()

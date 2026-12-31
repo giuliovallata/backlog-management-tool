@@ -2,6 +2,9 @@ import { offlineClient, supabase } from '../api'
 import type { AssistantTurn, ChatLine, UsageStatus } from './contracts'
 import type { RefinementAdvice } from './refinement'
 import type { ReviewAdvice } from './review'
+import type { PlanningAdvice } from './planning'
+import type { PlanningContent } from '../sprintPlanning'
+export type { PlanningAdvice } from './planning'
 
 async function token(): Promise<string> {
   if (!supabase) throw new Error('Accesso non disponibile')
@@ -40,6 +43,15 @@ export async function askReview(sprintId: string): Promise<ReviewAdvice> {
   const response = await fetch('/api/review',{method:'POST',headers:{authorization:`Bearer ${await token()}`,'content-type':'application/json'},
     body:JSON.stringify({sprintId}),cache:'no-store'})
   return result<ReviewAdvice>(response)
+}
+export async function askPlanning(content:PlanningContent):Promise<PlanningAdvice> {
+  if (!navigator.onLine) throw new Error('Assistente Planning non disponibile offline')
+  await offlineClient?.sync()
+  if (offlineClient?.status().phase!=='online') throw new Error('Sincronizza prima di usare l’assistente Planning')
+  const response=await fetch('/api/planning',{method:'POST',headers:{authorization:`Bearer ${await token()}`,'content-type':'application/json'},
+    body:JSON.stringify({goal:content.goal,capacity_minutes:content.capacity_minutes,capacity_sp:content.capacity_sp,
+      selected_ids:content.selected_ids}),cache:'no-store'})
+  return result<PlanningAdvice>(response)
 }
 export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
   if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')
