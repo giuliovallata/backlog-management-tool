@@ -93,6 +93,8 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
   const stale = !sameReviewBaseline(content.baseline,baseline)
   const metrics = reviewMetrics(snapshot, sprint)
   const strategic = reviewStrategy(snapshot, sprint)
+  const initialPlan=snapshot.initialPlans?.find(item => item.sprint_id===sprint.id)
+  const replans=snapshot.replans?.filter(item => item.sprint_id===sprint.id).sort((a,b) => a.created_at.localeCompare(b.created_at)) ?? []
   const issue = reviewIssue(snapshot, sprint, content)
   useEffect(() => {
     const serialized = JSON.stringify(content)
@@ -196,7 +198,13 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
         adaptations: content.adaptations.map(item => ({ ...item, confirmed: false })) })}>Aggiorna dati e riconferma</button></div>}
     <nav className="review-steps" aria-label="Fasi della Review">{['Risultati','Goal','Strategia','Residuo','Adattamenti','Conferma'].map((label,index) =>
       <button type="button" key={label} className={step === index ? '' : 'secondary'} onClick={() => setStep(index)}>{index+1}. {label}</button>)}</nav>
-    {step === 0 && <section><h3>Risultati della composizione corrente</h3><p>Non è disponibile una baseline di planning iniziale. I risultati saranno congelati alla chiusura.</p>
+    {step === 0 && <section><h3>Risultati della composizione corrente</h3><p>{initialPlan ? 'Confronto con il piano iniziale conservato all’attivazione.' : 'Piano iniziale non disponibile per questo Sprint storico. I risultati saranno congelati alla chiusura.'}</p>
+      {initialPlan && <div className="planning-item"><h4>Baseline iniziale immutabile</h4><p>Goal: {String(initialPlan.snapshot.goal ?? '—')} · Capacità iniziale {String(initialPlan.snapshot.capacity_minutes)} minuti e {String(initialPlan.snapshot.capacity_sp)} SP.</p>
+        <p>Attività iniziali: {((initialPlan.snapshot.activities ?? []) as Activity[]).map(item => item.title).join(', ') || 'nessuna'}.</p>
+        <p>Aggiunte: {entries.filter(item => !((initialPlan.snapshot.activities ?? []) as Activity[]).some(initial => initial.id===item.id)).map(item => item.title).join(', ') || 'nessuna'}.
+          Rimosse: {((initialPlan.snapshot.activities ?? []) as Activity[]).filter(item => !entries.some(entry => entry.id===item.id)).map(item => item.title).join(', ') || 'nessuna'}.</p>
+        <p>SP iniziali: {((initialPlan.snapshot.activities ?? []) as Activity[]).filter(item => item.type==='story').reduce((sum,item) => sum+(item.estimate_points ?? 0),0)}; SP finali pianificati: {metrics.planned_sp}; SP Done: {metrics.completed_sp}.</p>
+        <p>Ripianificazioni: {replans.length ? replans.map(item => `${item.remaining_minutes} minuti residui (${item.source})`).join(' · ') : 'nessuna'}.</p></div>}
       <p><strong>Goal:</strong> {sprint.goal || 'Non definito'} · {sprint.starts_on} → {sprint.ends_on}</p>
       <div className="metrics"><div>Capacità ore<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Tempo effettivo<strong>{formatDuration(metrics.actual_seconds)}</strong></div>
         <div>Capacità SP<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div>

@@ -13,6 +13,9 @@ async function openBoard(page: Page, withSprint = true) {
     strategicNodes: [] as Array<Record<string, unknown>>, strategicLinks: [] as Array<Record<string, unknown>>,
     reviewDrafts: [] as Array<{ sprint_id:string; owner_id:string; content:Record<string,unknown>; revision:number; updated_at:string }>,
     reviews: [] as Array<Record<string,unknown>>, reviewCandidates: [] as Array<Record<string,unknown>>,
+    planningDrafts: [] as Array<{owner_id:string;content:Record<string,unknown>;revision:number;updated_at:string}>,
+    initialPlans: [] as Array<{sprint_id:string;owner_id:string;snapshot:Record<string,unknown>;activated_at:string}>,
+    replans: [] as Array<Record<string,unknown>>,
     reviewSaveCalls: 0, reviewSaveDelayMs: 0,
     sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
@@ -35,6 +38,9 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/sprint_review_drafts') return json(state.reviewDrafts)
     if (url.pathname === '/rest/v1/sprint_reviews') return json(state.reviews)
     if (url.pathname === '/rest/v1/review_candidates') return json(state.reviewCandidates)
+    if (url.pathname === '/rest/v1/sprint_planning_drafts') return json(state.planningDrafts)
+    if (url.pathname === '/rest/v1/sprint_plans') return json(state.initialPlans)
+    if (url.pathname === '/rest/v1/sprint_replans') return json(state.replans)
     if (['/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(url.pathname)) return json([])
     if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
       const input = route.request().postDataJSON()
@@ -46,6 +52,34 @@ async function openBoard(page: Page, withSprint = true) {
       const input = route.request().postDataJSON()
       if (state.receipts.has(input.p_operation_id)) return json({ status: 'applied' })
       if (input.p_kind === 'sprint_close') return json({ status:'conflict', reason:'review_required' })
+      if (input.p_kind === 'planning_save') {
+        const draft=state.planningDrafts[0]
+        if ((draft?.revision ?? 0)!==input.p_expected.revision) return json({status:'conflict',reason:'planning_draft_changed',remote:draft})
+        if (draft) {draft.content=input.p_data.content;draft.revision++}
+        else state.planningDrafts.push({owner_id:userId,content:input.p_data.content,revision:1,updated_at:new Date().toISOString()})
+        state.receipts.add(input.p_operation_id);return json({status:'applied'})
+      }
+      if (input.p_kind === 'planning_abandon') {state.planningDrafts=[];state.receipts.add(input.p_operation_id);return json({status:'applied'})}
+      if (input.p_kind === 'planning_activate') {
+        if (state.injectSprintConflict) {
+          state.injectSprintConflict=false
+          state.sprints.push({...sprint,id:'remote-sprint',goal:'Sprint remoto'})
+          return json({status:'conflict',reason:'active_sprint_exists'})
+        }
+        if (state.sprints.some(item => item.lifecycle_state==='active')) return json({status:'conflict',reason:'active_sprint_exists'})
+        const content=input.p_data.content
+        const id=input.p_data.new_sprint_id
+        state.sprints.push({...sprint,...content,id,goal:content.goal,lifecycle_state:'active'})
+        state.links.push(...content.selected_ids.map((activity_id:string) => ({sprint_id:id,activity_id,owner_id:userId,added_at:new Date().toISOString(),closed_snapshot:null})))
+        state.initialPlans.push({sprint_id:id,owner_id:userId,snapshot:{...content,activities:state.activities.filter(item => content.selected_ids.includes(item.id))},activated_at:new Date().toISOString()})
+        state.planningDrafts=[];state.receipts.add(input.p_operation_id);return json({status:'applied',sprint_id:id})
+      }
+      if (input.p_kind === 'planning_replan') {
+        state.replans.push({id:input.p_operation_id,operation_id:input.p_operation_id,sprint_id:input.p_data.sprint_id,owner_id:userId,
+          previous_remaining_minutes:null,remaining_minutes:input.p_data.remaining_minutes,changes:input.p_data.changes,source:input.p_data.source,created_at:new Date().toISOString()})
+        for (const change of input.p_data.changes) if (change.action==='remove') state.links=state.links.filter(link => !(link.sprint_id===input.p_data.sprint_id && link.activity_id===change.activity_id))
+        state.receipts.add(input.p_operation_id);return json({status:'applied'})
+      }
       if (input.p_kind === 'review_save') {
         state.reviewSaveCalls += 1
         if (state.reviewSaveDelayMs) await new Promise(resolve => setTimeout(resolve, state.reviewSaveDelayMs))
@@ -196,7 +230,7 @@ test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async (
   await expect(page.locator('.kanban-column')).toHaveCount(4)
   const columns = await page.locator('.kanban').evaluate(element => getComputedStyle(element).gridTemplateColumns.split(' ').length)
   expect(columns).toBe(4)
-  await expect(page.getByText('Story pianificata')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apri dettaglio Story pianificata' })).toBeVisible()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await expect(page.getByRole('heading', { name: 'Le tue attività' })).toBeVisible()
 })
@@ -625,7 +659,7 @@ test('Daily Focus offline accoda l’avvio e converge alla riconnessione', async
     estimate_points: null, estimate_minutes: 30, rank: 2048 })
   state.links.push({ sprint_id: 's', activity_id: 'offline-task', owner_id: userId, added_at: '', closed_snapshot: null })
   await page.reload()
-  await expect(page.getByText('Task offline')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apri dettaglio Task offline' })).toBeVisible()
   await expect(page.locator('.sync-indicator')).toContainText('Online')
   await context.setOffline(true)
   await page.reload()
@@ -647,7 +681,7 @@ test('Daily Focus offline non riusa la durata dichiarata per altre attività sen
   state.activities.push({ ...activity, id: 'offline-unknown-c', title: 'Task offline C', type: 'task', priority: 'medium',
     estimate_points: null, estimate_minutes: null, rank: 3072 })
   await page.reload()
-  await expect(page.getByText('Story pianificata')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apri dettaglio Story pianificata' })).toBeVisible()
   await context.setOffline(true)
   await page.reload()
   const focus = page.locator('.daily-focus')
@@ -999,7 +1033,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.8')).toBeVisible()
+  await expect(page.getByText('Versione 0.1.9')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1098,26 +1132,105 @@ test('risposta persa dopo il commit ritenta con lo stesso ID senza duplicare', a
   expect(state.receipts.size).toBe(1)
 })
 
-test('due Sprint creati offline conservano la proposta non scelta come Draft', async ({ page, context }) => {
+test('Planning offline conserva la bozza quando un altro dispositivo attiva uno Sprint', async ({ page, context }) => {
   const state = await openBoard(page, false)
   await page.evaluate(() => navigator.serviceWorker.ready)
   await page.reload()
   await context.setOffline(true)
   await page.reload()
-  await page.getByLabel('Goal (facoltativo)').fill('Sprint locale')
-  await page.getByLabel('Ore disponibili').fill('8')
-  await page.getByLabel('Capacità SP').fill('5')
-  await page.getByRole('button', { name: 'Crea Sprint' }).click()
+  await page.getByRole('button',{name:'Sprint Planning'}).click()
+  await page.getByLabel('Ore intere').fill('8')
+  await page.getByRole('button',{name:/3\. Goal/}).click()
+  await page.getByLabel('Goal obbligatorio').fill('Sprint locale')
+  await page.getByRole('button',{name:/4\. Selezione/}).click()
+  await page.getByLabel('Seleziona Story pianificata').check()
+  await page.getByRole('button',{name:/5\. Sostenibilità/}).click()
+  await page.getByLabel('Capacità SP dichiarata da te').fill('5')
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Conferma e attiva Sprint'}).click()
   await expect(page.getByRole('heading', { name: 'Sprint locale' })).toBeVisible()
   state.injectSprintConflict = true
   await context.setOffline(false)
   await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
   page.once('dialog', dialog => dialog.accept())
-  await page.getByRole('button', { name: 'Attivo remoto' }).click()
+  await page.getByRole('button', { name: 'Conserva bozza e rivedi Planning' }).click()
   await expect(page.getByRole('heading', { name: 'Sprint remoto' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: 'Sprint locale' })).toBeVisible()
+  expect(state.planningDrafts).toHaveLength(1)
   expect(state.sprints.filter(item => item.lifecycle_state === 'active')).toHaveLength(1)
-  expect(state.sprints.filter(item => item.lifecycle_state === 'draft')).toHaveLength(1)
+})
+
+test('Planning guidato Android: Goal, Ready, selezione, attivazione atomica e piano iniziale',async ({page}) => {
+  await page.setViewportSize({width:390,height:844})
+  const state=await openBoard(page,false)
+  await page.getByRole('button',{name:'Sprint Planning'}).click()
+  await expect(page.getByRole('region',{name:'Sprint Planning'})).toBeVisible()
+  await page.getByLabel('Ore intere').fill('2')
+  await page.getByLabel('Minuti').fill('5')
+  await page.getByRole('button',{name:/3\. Goal/}).click()
+  await page.getByLabel('Goal obbligatorio').fill('  ')
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  await expect(page.getByRole('button',{name:'Conferma e attiva Sprint'})).toBeDisabled()
+  await page.getByRole('button',{name:/3\. Goal/}).click()
+  await page.getByLabel('Goal obbligatorio').fill('Consegnare il risultato')
+  await page.getByRole('button',{name:/4\. Selezione/}).click()
+  await page.getByLabel('Seleziona Story pianificata').check()
+  await page.getByRole('button',{name:/5\. Sostenibilità/}).click()
+  await page.getByLabel('Capacità SP dichiarata da te').fill('5')
+  await expect(page.getByText(/Meno di tre Sprint Closed/)).toBeVisible()
+  await page.getByRole('button',{name:/6\. Conferma/}).click()
+  page.once('dialog',dialog => dialog.accept())
+  await page.getByRole('button',{name:'Conferma e attiva Sprint'}).click()
+  await expect(page.getByRole('heading',{name:'Consegnare il risultato'})).toBeVisible()
+  await expect.poll(() => state.initialPlans.length).toBe(1)
+  expect(state.initialPlans[0].snapshot.activities).toHaveLength(1)
+  expect(state.sessions).toHaveLength(0)
+  expect(state.planningDrafts).toHaveLength(0)
+})
+
+test('Planning AI simulata propone senza applicare e il rifiuto lascia la bozza manuale',async ({page}) => {
+  const state=await openBoard(page,false)
+  await page.route('**/api/planning',route => route.fulfill({status:200,contentType:'application/json',body:JSON.stringify({suggestions:[
+    {kind:'goal',text:'Goal suggerito',reason:'Coerente con il backlog'},
+    {kind:'activity',activity_id:'a',reason:'Priorità Highest'}]})}))
+  await page.getByRole('button',{name:'Sprint Planning'}).click()
+  await page.getByRole('button',{name:/5\. Sostenibilità/}).click()
+  await page.getByRole('button',{name:'Chiedi proposte per il Planning'}).click()
+  await expect(page.getByText('Goal: Goal suggerito')).toBeVisible()
+  expect(state.sprints).toHaveLength(0)
+  await page.getByRole('button',{name:'Rifiuta'}).first().click()
+  await expect(page.getByText('Goal: Goal suggerito')).toHaveCount(0)
+  expect(state.sprints).toHaveLength(0)
+})
+
+for (const offline of [false,true]) test(`Ripianificazione ${offline ? 'offline' : 'online'} conserva il piano iniziale e applica solo le rimozioni confermate`,async ({page,context}) => {
+  const state=await openBoard(page)
+  state.activities.push({...activity,id:'replan-task',title:'Task da rimuovere',type:'task',priority:'low',
+    estimate_points:null,estimate_minutes:90,rank:2048})
+  state.links.push({sprint_id:'s',activity_id:'replan-task',owner_id:userId,added_at:'',closed_snapshot:null})
+  state.initialPlans.push({sprint_id:'s',owner_id:userId,snapshot:{goal:sprint.goal,capacity_minutes:480,capacity_sp:5,
+    activities:[{...activity},{...state.activities[1]}]},activated_at:'2026-01-05T00:00:00Z'})
+  await page.reload()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task da rimuovere'})).toBeVisible()
+  await expect(page.locator('.sync-indicator')).toContainText('Online')
+  if (offline) {await page.evaluate(() => navigator.serviceWorker.ready);await context.setOffline(true);await page.reload()}
+  await page.getByText('Rivaluta capacità residua e ripianifica').click()
+  const panel=page.locator('.sprint-replan')
+  await expect(panel).toContainText('Task da rimuovere')
+  await panel.getByLabel('Ore residue').fill('1')
+  await panel.getByLabel('Minuti residui').fill('15')
+  await panel.getByRole('checkbox',{name:/Task da rimuovere/}).check()
+  page.once('dialog',dialog => dialog.accept())
+  await panel.getByRole('button',{name:'Conferma ripianificazione'}).click()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task da rimuovere'})).toHaveCount(0)
+  if (offline) {
+    expect(state.replans).toHaveLength(0)
+    await expect(page.locator('.sync-indicator')).toContainText('in attesa')
+    await context.setOffline(false)
+  }
+  await expect.poll(() => state.replans.length).toBe(1)
+  expect(state.links.some(link => link.activity_id==='replan-task')).toBe(false)
+  expect(state.initialPlans[0].snapshot.activities).toHaveLength(2)
 })
 
 test('logout locale impedisce di riaprire i dati offline senza sessione', async ({ page, context }) => {

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
-import { activateDraft, createSprint, offlineClient, removeSprintActivity, updateSprint } from './api'
+import { createSprint, offlineClient, removeSprintActivity, updateSprint } from './api'
 import { formatEstimateMinutes, formatHours, priorities, priorityLabels, statusLabels, type Activity, type Status } from './domain'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
 import DailyFocus from './DailyFocus'
@@ -12,6 +12,8 @@ import StrategicLabels from './StrategicLabels'
 import { readyIssue } from './readiness'
 import ReviewPanel from './ReviewPanel'
 import { krProgress } from './strategy'
+import SprintPlanningPanel from './SprintPlanningPanel'
+import SprintReplanPanel from './SprintReplanPanel'
 
 function localDate(date: Date): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
@@ -35,6 +37,9 @@ function SprintForm({ sprint, ownerId, refresh, report, cancel }: { sprint?: Spr
   async function submit(event: FormEvent) {
     event.preventDefault()
     const minutes = parseCapacityHours(hours)
+    if (sprint && offlineClient?.snapshot?.()?.initialPlans?.some(item => item.sprint_id===sprint.id) && !form.goal?.trim()) {
+      report('Lo Sprint Goal è obbligatorio per gli Sprint attivati dal Planning.'); return
+    }
     if (minutes === null || !Number.isFinite(form.capacity_sp) || form.capacity_sp < 0 || form.ends_on < form.starts_on) {
       report('Controlla date e capacità. Le ore devono essere un numero non negativo.'); return
     }
@@ -108,6 +113,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
 }) {
   const [editing, setEditing] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
+  const [planningOpen,setPlanningOpen]=useState(false)
   const [chosenHistory, setChosenHistory] = useState('')
   const [busy, setBusy] = useState(false)
   const [now, setNow] = useState(0)
@@ -128,7 +134,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     <h3>{draft.goal || `${draft.starts_on} → ${draft.ends_on}`}</h3>
     <p>{draft.starts_on} → {draft.ends_on} · {draft.capacity_minutes} minuti · {draft.capacity_sp} SP</p>
     <p>Attività pianificate: {links.filter(link => link.sprint_id === draft.id).map(link => activities.find(item => item.id === link.activity_id)?.title ?? link.activity_id).join(', ') || 'nessuna'}</p>
-    {!active && <button onClick={() => void activateDraft(draft.id).then(refresh).catch(cause => report(cause instanceof Error ? cause.message : 'Attivazione non riuscita'))}>Attiva Draft</button>}
+    {!active && <button onClick={() => setPlanningOpen(true)}>Apri nel Planning</button>}
   </article>)}</section> : null
   const sprint = view === 'sprint' ? active : closed.find(item => item.id === chosenHistory) ?? closed[0]
   const entries = sprint ? entriesForSprint(sprint, links, activities) : []
@@ -159,12 +165,27 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
       onDragCancel: () => 'Trascinamento annullato.'
     }
   }
-  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh} requestTransitionConfirmation={requestTransitionConfirmation}/><p>Crea uno Sprint per pianificare le attività della settimana.</p><SprintForm ownerId={ownerId} refresh={refresh} report={report}/>{draftList}</>}</main>
+  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh} requestTransitionConfirmation={requestTransitionConfirmation}/>
+    {!planningOpen && <button onClick={() => setPlanningOpen(true)}>{offlineClient?.snapshot?.()?.planningDrafts?.length ? 'Riprendi Sprint Planning' : 'Sprint Planning'}</button>}
+    {planningOpen && <SprintPlanningPanel snapshot={offlineClient?.snapshot?.() ?? {activities,sprints,links,sessions,strategy}} ownerId={ownerId} status={syncStatus} refresh={refresh} report={report} openActivity={openActivity} onExit={() => setPlanningOpen(false)}/>}
+    {draftList}</>}</main>
   const review = offlineClient?.snapshot?.()?.reviews?.find(item => item.sprint_id === sprint.id)
   const reviewDraft = offlineClient?.snapshot?.()?.reviewDrafts?.find(item => item.sprint_id === sprint.id)
-  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
+  const initialPlan=offlineClient?.snapshot?.()?.initialPlans?.find(item => item.sprint_id===sprint.id)
+  const replans=offlineClient?.snapshot?.()?.replans?.filter(item => item.sprint_id===sprint.id) ?? []
+  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button className="secondary" onClick={() => setPlanningOpen(true)}>Sprint Planning</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
+    {planningOpen && !sprint.closed_at && <SprintPlanningPanel snapshot={offlineClient?.snapshot?.() ?? {activities,sprints,links,sessions,strategy}} ownerId={ownerId} status={syncStatus} refresh={refresh} report={report} openActivity={openActivity} onExit={() => setPlanningOpen(false)}/>}
     {reviewOpen && active && !sprint.closed_at && <ReviewPanel sprint={sprint} snapshot={offlineClient?.snapshot?.() ?? { activities, sprints, links, sessions, strategy }} status={syncStatus} refresh={refresh} report={report} onExit={() => setReviewOpen(false)}/>}
     {sprint.closed_at && <section className="review-history" aria-label="Storico Sprint Review"><h2>Sprint Review</h2>{review ? <>
+      {initialPlan ? <section><h3>Piano iniziale e confronto</h3><p>Goal iniziale: {String(initialPlan.snapshot.goal ?? '—')} · Periodo iniziale: {String(initialPlan.snapshot.starts_on)} → {String(initialPlan.snapshot.ends_on)}.</p>
+        <p>Capacità iniziale: {String(initialPlan.snapshot.capacity_minutes)} minuti e {String(initialPlan.snapshot.capacity_sp)} SP. Capacità finale dichiarata: {sprint.capacity_minutes} minuti; tempo effettivo: {formatDuration(review.metrics.actual_seconds)}.</p>
+        <p>SP iniziali: {((initialPlan.snapshot.activities ?? []) as Activity[]).filter(item => item.type==='story').reduce((sum,item) => sum+(item.estimate_points ?? 0),0)}; SP finali pianificati: {review.metrics.planned_sp}; SP Done: {review.metrics.completed_sp}.</p>
+        <p>Attività iniziali: {((initialPlan.snapshot.activities ?? []) as Activity[]).map(item => item.title).join(', ') || 'nessuna'}.</p>
+        <p>Aggiunte: {((review.before_snapshot.activities ?? []) as Activity[]).filter(item => !((initialPlan.snapshot.activities ?? []) as Activity[]).some(initial => initial.id===item.id)).map(item => item.title).join(', ') || 'nessuna'}.</p>
+        <p>Rimosse: {((initialPlan.snapshot.activities ?? []) as Activity[]).filter(item => !((review.before_snapshot.activities ?? []) as Activity[]).some(final => final.id===item.id)).map(item => item.title).join(', ') || 'nessuna'}.</p>
+        <details><summary>Snapshot e ripianificazioni</summary><ul>{((initialPlan.snapshot.activities ?? []) as Activity[]).map(item => <li key={item.id}>{item.title} · stima iniziale {item.type==='story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes===null ? 'non disponibile' : formatEstimateMinutes(item.estimate_minutes)} · {item.description}</li>)}</ul>
+          <ul>{replans.map(item => <li key={item.id}>{new Date(item.created_at).toLocaleString('it-IT')} · {item.source} · capacità residua {item.previous_remaining_minutes ?? 'non disponibile'} → {item.remaining_minutes} minuti · {item.changes.map(change => `${change.action} ${change.activity_id}`).join(', ') || 'nessun cambio'}</li>)}</ul></details></section>
+        : <p>Piano iniziale non disponibile per questo Sprint storico.</p>}
       <p>Finalizzata il {new Date(review.finalized_at).toLocaleString('it-IT')} · Esito Goal: {review.content.assessment === 'achieved' ? 'Raggiunto' : review.content.assessment === 'partial' ? 'Parzialmente raggiunto' : review.content.assessment === 'not_achieved' ? 'Non raggiunto' : 'Non definito'}</p>
       <p>Goal originale: {String((review.before_snapshot.sprint as { goal?: string | null })?.goal ?? 'Non definito')} · Motivazione: {review.content.rationale || '—'}</p>
       <details><summary>Risultati e decisioni conservati</summary><p>{review.metrics.completed_count}/{review.metrics.total_count} attività Done · {review.metrics.completed_sp}/{review.metrics.planned_sp} SP · {formatDuration(review.metrics.actual_seconds)} attribuiti.</p>
@@ -172,10 +193,11 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
         <p>Adattamenti applicati:</p><ul>{review.applied_adaptations.map((item,index) => <li key={`${item.id}-${index}`}>{item.kind} · {item.fields?.title ?? ((review.before_snapshot.activities ?? []) as Activity[]).find(activity => activity.id === item.activity_id)?.title ?? item.activity_id}</li>)}</ul>
         <p>Candidati: {Object.entries(review.content.decisions).filter(([,decision]) => ['keep','refine'].includes(decision.action)).map(([id]) => ((review.before_snapshot.activities ?? []) as Activity[]).find(item => item.id === id)?.title ?? id).join(', ') || 'nessuno'}.</p>
         <p>KR osservati: {((review.strategy_snapshot.rows ?? []) as Array<{kr:import('./strategy').StrategicNode}>).map(row => `${row.kr.title}: ${row.kr.current_value ?? 'non disponibile'} · ${krProgress(row.kr) ? `${krProgress(row.kr)?.capped.toFixed(1)}%` : 'Non disponibile'}`).join(', ') || 'nessuno'}.</p></details>
-    </> : <p>Review non disponibile per questo Sprint storico precedente all’Incremento 10.</p>}</section>}
+    </> : <><p>Review non disponibile per questo Sprint storico precedente all’Incremento 10.</p><p>Piano iniziale non disponibile per questo Sprint storico.</p></>}</section>}
     {view === 'sprint' && <DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh} requestTransitionConfirmation={requestTransitionConfirmation}/>}
     {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
     {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
+    {!sprint.closed_at && <details><summary>Rivaluta capacità residua e ripianifica</summary><SprintReplanPanel sprint={sprint} snapshot={offlineClient?.snapshot?.() ?? {activities,sprints,links,sessions,strategy}} status={syncStatus} refresh={refresh} report={report}/></details>}
     {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatEstimateMinutes(metrics.independent_task_estimate_minutes)}</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
     {capacityWarning && <p className="warning" role="status">La pianificazione supera la capacità dichiarata.</p>}
     {!sprint.closed_at && active && metrics && <PlanningPicker sprint={active} activities={activities} links={links} metrics={metrics} refresh={refresh} report={report} openActivity={openActivity}/>}

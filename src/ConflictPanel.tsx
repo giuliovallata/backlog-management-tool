@@ -49,7 +49,7 @@ function ConflictCard({ op, client, report, requestTransitionConfirmation }: { o
           mode: choices[field], value: choices[field] === 'custom' ? customValue(field, custom[field] ?? '') : undefined
         }]))))
       }}>Conferma i campi</button>
-    </> : ['active_sprint_exists','active_sprint_changed'].includes(String(op.conflict?.reason)) ? <>
+    </> : op.kind !== 'planning_activate' && ['active_sprint_exists','active_sprint_changed'].includes(String(op.conflict?.reason)) ? <>
       <p>Sprint locale: {show(op.data.fields)}. Sprint remoto: {show(op.conflict?.remote)}.</p>
       <div className="actions"><button disabled={busy} onClick={() => {
         if (window.confirm('Mantenere attivo lo Sprint locale e conservare quello remoto come Draft?')) void run(() => client.resolveSprint(op.id, 'local'))
@@ -84,6 +84,11 @@ function ConflictCard({ op, client, report, requestTransitionConfirmation }: { o
           cut_at: cuts[remote.id] ? new Date(cuts[remote.id]).toISOString() : null }))
         void run(() => client.resolveTime(op.id, choices, keepId))
       }}>Conferma riconciliazione</button>
+    </> : op.kind === 'planning_activate' ? <>
+      <p>Il piano non è stato attivato sul server: {show(op.conflict?.reason)}. La bozza resta disponibile. Verifica lo Sprint remoto, aggiorna i dati e conferma di nuovo dopo la Review se è ancora attivo.</p>
+      <button disabled={busy} onClick={() => {
+        if (window.confirm('Annullare solo questa attivazione locale in conflitto e conservare la bozza Planning remota?')) void run(() => client.resolveGeneric(op.id,'remote'))
+      }}>Conserva bozza e rivedi Planning</button>
     </> : op.kind === 'review_finalize' ? <>
       <p>La Review non è stata finalizzata sul server: {show(op.conflict?.reason)}. La bozza resta disponibile. Riaprila, aggiorna i dati e riconferma le decisioni interessate prima di tentare di nuovo.</p>
       <button disabled={busy} onClick={() => {

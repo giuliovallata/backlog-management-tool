@@ -4,10 +4,12 @@ set -euo pipefail
 container="backlog-increment02-test-$$"
 output_a="$(mktemp)"
 output_b="$(mktemp)"
+backup_file=""
 cleanup_test_database() {
   docker stop "$container" >/dev/null 2>&1 || true
   unlink "$output_a" 2>/dev/null || true
   unlink "$output_b" 2>/dev/null || true
+  if [ -n "$backup_file" ]; then unlink "$backup_file" 2>/dev/null || true; fi
 }
 trap cleanup_test_database EXIT
 docker run --rm --name "$container" -e POSTGRES_PASSWORD=localtest -d postgres:16 >/dev/null
@@ -250,4 +252,52 @@ if ! grep -q 'review_snapshot_changed' "$output_b"; then echo 'Review non ha ril
 counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
   "select (select lifecycle_state from public.sprints where id='20000000-0000-0000-0000-000000000231'),(select count(*) from public.sprint_reviews where sprint_id='20000000-0000-0000-0000-000000000231'),(select count(*) from public.sync_receipts where operation_id='40000000-0000-0000-0000-000000000231');")"
 if [ "$counts" != 'active|0|0' ]; then echo "Review concorrente invalida: $counts" >&2; exit 1; fi
+apply_sql_file increment02test supabase/migrations/20260101000015_sprint_planning.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000015_sprint_planning.sql
+apply_sql_file increment02test supabase/tests/increment_11.sql
+apply_sql_file increment02test supabase/tests/increment_11_concurrency_fixture.sql
+run_planning_activation() {
+  local operation_id="$1" sprint_id="$2"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000261',false); select public.apply_offline_operation('$operation_id','planning_activate',jsonb_build_object('content',p.content,'new_sprint_id','$sprint_id'),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.planning_test_payload p where owner_id='00000000-0000-0000-0000-000000000261';"
+}
+run_planning_activation '40000000-0000-0000-0000-000000000261' '20000000-0000-0000-0000-000000000261' > "$output_a" &
+first_pid=$!
+run_planning_activation '40000000-0000-0000-0000-000000000262' '20000000-0000-0000-0000-000000000262' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+if ! (grep -q 'applied' "$output_a" && grep -q 'planning_draft_changed' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'planning_draft_changed' "$output_a"); then
+  echo 'Concorrenza Planning non risolta con una sola attivazione' >&2; exit 1
+fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.sprints where owner_id='00000000-0000-0000-0000-000000000261' and lifecycle_state='active'),(select count(*) from public.sprint_plans where owner_id='00000000-0000-0000-0000-000000000261'),(select count(*) from public.sync_receipts where owner_id='00000000-0000-0000-0000-000000000261');")"
+if [ "$counts" != '1|1|1' ]; then echo "Planning concorrente invalido: $counts" >&2; exit 1; fi
+docker exec -e PGAPPNAME=increment11_ready_edit "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000263',false); begin; update public.activities set description=concat('Risultato',chr(10),'Acceptance Criteria:',chr(10),'-  ') where id='30000000-0000-0000-0000-000000000263'; select pg_sleep(2); commit;" > "$output_a" &
+first_pid=$!
+for attempt in $(seq 1 60); do
+  updating="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+    "select count(*) from pg_stat_activity where application_name='increment11_ready_edit' and wait_event='PgSleep';")"
+  if [ "$updating" = 1 ]; then break; fi
+  if [ "$attempt" -eq 60 ]; then echo 'Modifica Ready concorrente non avviata' >&2; exit 1; fi
+  sleep 0.05
+done
+if docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+  "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000263',false); select public.apply_offline_operation('40000000-0000-0000-0000-000000000263','planning_activate',jsonb_build_object('content',p.content,'new_sprint_id','20000000-0000-0000-0000-000000000263'),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.planning_test_payload p where owner_id='00000000-0000-0000-0000-000000000263';" > "$output_b" 2>&1; then
+  echo 'Attivazione concorrente con perdita Ready accettata' >&2; exit 1
+fi
+wait "$first_pid"
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.sprints where owner_id='00000000-0000-0000-0000-000000000263'),(select count(*) from public.sprint_plans where owner_id='00000000-0000-0000-0000-000000000263'),(select count(*) from public.sprint_planning_drafts where owner_id='00000000-0000-0000-0000-000000000263');")"
+if [ "$counts" != '0|0|1' ]; then echo "Rollback Planning/Ready invalido: $counts" >&2; exit 1; fi
+backup_file="$(mktemp)"
+docker exec "$container" pg_dump -U postgres -d increment02test > "$backup_file"
+docker exec "$container" createdb -U postgres increment11restore
+docker exec -i "$container" psql -U postgres -d increment11restore -v ON_ERROR_STOP=1 -f - < "$backup_file" >/dev/null
+unlink "$backup_file"
+restored="$(docker exec "$container" psql -U postgres -d increment11restore -At -c \
+  "select (select count(*) from public.sprint_plans),(select count(*) from public.sprint_replans),(select count(*) from public.sprints where lifecycle_state='active' and owner_id='00000000-0000-0000-0000-000000000261');")"
+if [ "$restored" != '2|2|1' ]; then echo "Backup/ripristino Planning invalido: $restored" >&2; exit 1; fi
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

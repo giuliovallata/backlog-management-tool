@@ -3,6 +3,7 @@ import type { Activity } from '../domain'
 import type { Sprint, SprintActivity, TimeSession } from '../sprint'
 import type { StrategicChange, StrategicLink, StrategicNode, StrategicUpdate } from '../strategy'
 import type { FinalReview, ReviewCandidate, ReviewDraft } from '../review'
+import type { InitialPlan, PlanningDraft, SprintReplan } from '../sprintPlanning'
 import { applyOperation, emptySnapshot, makeOperation, type OperationKind, type Snapshot, type SyncOperation } from './model'
 import { changeDocument, readDocument, workspaceScope, type OfflineDocument } from './storage'
 
@@ -13,7 +14,7 @@ export type SyncStatus = {
 }
 
 type Listener = () => void
-type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes' | 'sprint_review_drafts' | 'sprint_reviews' | 'review_candidates'
+type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes' | 'sprint_review_drafts' | 'sprint_reviews' | 'review_candidates' | 'sprint_planning_drafts' | 'sprint_plans' | 'sprint_replans'
 export type TimeAllocation = 'remote' | 'local' | 'split_remote_first' | 'split_local_first'
 export type TimeChoice = { remote_session_id: string; allocation: TimeAllocation; cut_at: string | null }
 
@@ -34,6 +35,8 @@ function networkFailure(cause: unknown): boolean {
 }
 function touched(op: SyncOperation): string[] {
   const data = op.data
+  if (op.kind.startsWith('planning_')) return ['planning',...(op.kind==='planning_activate' ? ['sprint:active',`sprint:${data.new_sprint_id}`,'wip',...(data.content as {selected_ids?:string[]})?.selected_ids?.map(id => `activity:${id}`) ?? []] : []),
+    ...(op.kind==='planning_replan' ? [`sprint:${data.sprint_id}`,...((data.changes as Array<{activity_id:string}> | undefined) ?? []).map(item => `activity:${item.activity_id}`)] : [])]
   if (op.kind.startsWith('review_')) return [`sprint:${data.sprint_id}`, `review:${data.sprint_id}`,
     ...(op.kind === 'review_finalize' ? ['wip', ...(Object.keys((data.content as {decisions?: object})?.decisions ?? {}).map(id => `activity:${id}`))] : [])]
   if (op.kind.startsWith('strategy_link_')) return [`strategy-link:${data.id}`, `strategy-node:${data.kr_id ?? ''}`, `activity:${data.activity_id ?? ''}`]
@@ -56,6 +59,10 @@ function touched(op: SyncOperation): string[] {
 
 function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOperation): Snapshot {
   const data = op.data
+  if (op.kind.startsWith('planning_')) {
+    if (op.kind==='planning_save' || op.kind==='planning_abandon') target.planningDrafts=previous.planningDrafts
+    if (op.kind==='planning_replan') target.replans=previous.replans
+  }
   if (op.kind.startsWith('review_')) {
     const sprintId = String(data.sprint_id)
     target.reviewDrafts = [...(target.reviewDrafts ?? []).filter(item => item.sprint_id !== sprintId),
@@ -170,7 +177,9 @@ export class OfflineClient {
     for (let offset = 0; ; offset += 1000) {
       let query = this.supabase.from(table).select('*')
       if (table === 'sprint_activities') query = query.order('sprint_id').order('activity_id')
-      else if (table === 'sprint_review_drafts' || table === 'sprint_reviews') query = query.order('sprint_id')
+      else if (table === 'sprint_review_drafts' || table === 'sprint_reviews' || table==='sprint_plans') query = query.order('sprint_id')
+      else if (table === 'sprint_planning_drafts') query = query.order('owner_id')
+      else if (table === 'sprint_replans') query = query.order('created_at').order('id')
       else if (table === 'review_candidates') query = query.order('activity_id').order('sprint_id')
       else query = query.order('id')
       const { data, error } = await query.range(offset, offset + 999)
@@ -180,14 +189,15 @@ export class OfflineClient {
     }
   }
   private async fetchRemote(): Promise<Snapshot> {
-    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges, reviewDrafts, reviews, reviewCandidates] = await Promise.all([
+    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges, reviewDrafts, reviews, reviewCandidates, planningDrafts, initialPlans, replans] = await Promise.all([
       this.rows<Activity>('activities'), this.rows<Sprint>('sprints'),
       this.rows<SprintActivity>('sprint_activities'), this.rows<TimeSession>('time_sessions'),
       this.rows<StrategicNode>('strategic_nodes'), this.rows<StrategicLink>('strategic_links'), this.rows<StrategicUpdate>('strategic_updates'),
       this.rows<StrategicChange>('strategic_changes'), this.rows<ReviewDraft>('sprint_review_drafts'),
-      this.rows<FinalReview>('sprint_reviews'), this.rows<ReviewCandidate>('review_candidates')
+      this.rows<FinalReview>('sprint_reviews'), this.rows<ReviewCandidate>('review_candidates'),
+      this.rows<PlanningDraft>('sprint_planning_drafts'),this.rows<InitialPlan>('sprint_plans'),this.rows<SprintReplan>('sprint_replans')
     ])
-    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges }, reviewDrafts, reviews, reviewCandidates }
+    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges }, reviewDrafts, reviews, reviewCandidates,planningDrafts,initialPlans,replans }
   }
   private async authorized(): Promise<void> {
     const { data: userData, error: userError } = await this.supabase.auth.getUser()
@@ -452,6 +462,7 @@ export class OfflineClient {
         }
         if (op.kind === 'sprint_close') throw new Error('La chiusura precedente non è più disponibile: apri la Sprint Review.')
         if (op.kind === 'review_finalize') throw new Error('Riapri la Review, aggiorna i dati e conferma di nuovo le decisioni prima di chiudere.')
+        if (op.kind === 'planning_activate') throw new Error('Riapri il Planning, aggiorna il piano e conferma di nuovo prima di attivare.')
         if (op.kind === 'transition') {
           const active = remoteSnapshot.sprints.find(item => item.lifecycle_state === 'active' || !item.lifecycle_state && !item.closed_at)
           if (!active) throw new Error('Crea o attiva uno Sprint prima di riprovare la transizione')
