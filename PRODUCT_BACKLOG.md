@@ -24,6 +24,8 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 | ENH-011 / US10 | Collegare KR dalla scheda attività, aprire le schede Obiettivi e selezionare più attività nella scheda KR (Issue #21) | 8 |
 | ENH-012 | Semplificare il selettore KR nella scheda attività e mostrare una label per ogni KR nelle anteprime (Issue #23) | 8 |
 | US11 | Refinement manuale e assistito, Definition of Ready vincolante, riepilogo sessione e offline (Issue #24) | 9 |
+| BUG-010 | Validazione whitespace e marcatori nella Definition of Ready (Issue #26) | 9 |
+| US12 | Sprint Review obbligatoria, contributo strategico, adattamenti e carryover candidato (Issue #27) | 10 |
 
 ## Requisiti trasversali e successivi
 - Backlog unico: Highest, High, Medium, Low, None; ordinamento esplicito anche a parità di priorità. User Story in SP, Task e Subtask in ore e minuti interi senza arrotondamento ai quarti d'ora; stima facoltativa all'inserimento, necessaria per pianificare manualmente. La transizione di stato ENH-001 può includere attività senza stima previa conferma, senza inventarne una; da Incremento 9 questa eccezione non vale per nuovi inserimenti di User Story, soggetti alla Definition of Ready. Acceptance Criteria verificabili, collegamenti opzionali agli OKR, Subtask associati alla User Story.
@@ -35,9 +37,9 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 ## Requisiti strategici e successivi (dettaglio Incremento 5 in INCREMENT_05.md)
 - Visione lungo termine > obiettivi annuali > Objective trimestrali > Key Results > attività collegate facoltativamente. KR con metrica, baseline, target, valore corrente; aggiornamento manuale o automatico da evidenze misurabili, non dal semplice completamento delle attività.
 - Ricorrenze configurabili; proposte in planning, mai inserite automaticamente nello Sprint; possibilità di saltare/posticipare.
-- Review: riepilogo, attività incomplete una alla volta, scopo raggiunto totalmente/parzialmente/per niente; carryover solo del residuo approvato, nessun trascinamento automatico.
+- Incremento 10 — Review obbligatoria per chiudere ogni Sprint Active: riepilogo deterministico, KR osservati, valutazione manuale del Goal con motivazione o Non definito, attività incomplete una alla volta (mantieni/rifinisci/archivia), stessa Story con AC/SP residui manuali, adattamenti confermati in bozza, candidati prossimo Planning senza inserimento automatico. Salvataggio/ripresa della bozza, finalizzazione atomica con snapshot pre-adattamenti, storico immutabile, AI facoltativa senza stime, offline e gestione conflitti (INCREMENT_10.md). Chiusura diretta non consentita; preservare Sprint storici, WIP/timer e DoR.
 - Retro: capacità, ore effettive, SP pianificati/completati, imprevisti; tre domande qualitative una alla volta. Un solo task di miglioramento attivo, con problema, azione, risultato atteso, criterio verifica; approvazione e verifica successiva, nuova azione se inefficace.
 - Notifiche solo per eventi importanti; dashboard analisi e storico. Backup/esportazione da dettagliare.
 
 ## Stato e pianificazione
-Incrementi 1–8 rilasciati e approvati: baseline 0.1.6 su main, merge PR #22 commit 243dfdc, Issue #21 e #23 chiuse. Incremento 9 autorizzato (Issue #24), specifica INCREMENT_09.md, branch increment-09, candidata 0.1.7. Successivi incrementi proposti, da dettagliare e approvare separatamente: 10 Sprint Review, 11 Sprint Planning assistito, 12 Sprint Retrospective. Ricorrenze, notifiche, analytics e previsione storica restano futuri.
+Incrementi 1–9 rilasciati e approvati: baseline 0.1.7 su main, merge PR #25 commit 1b288e4, migrazioni fino a 00013, Issue #24 e #26 chiuse. Incremento 10 autorizzato (Issue #27), specifica INCREMENT_10.md, branch increment-10, candidata 0.1.8. Successivi incrementi proposti, da dettagliare e approvare separatamente: 11 Sprint Planning assistito, 12 Sprint Retrospective. Ricorrenze, notifiche, analytics e previsione storica restano futuri.

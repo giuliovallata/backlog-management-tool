@@ -84,6 +84,11 @@ function ConflictCard({ op, client, report, requestTransitionConfirmation }: { o
           cut_at: cuts[remote.id] ? new Date(cuts[remote.id]).toISOString() : null }))
         void run(() => client.resolveTime(op.id, choices, keepId))
       }}>Conferma riconciliazione</button>
+    </> : op.kind === 'review_finalize' ? <>
+      <p>La Review non è stata finalizzata sul server: {show(op.conflict?.reason)}. La bozza resta disponibile. Riaprila, aggiorna i dati e riconferma le decisioni interessate prima di tentare di nuovo.</p>
+      <button disabled={busy} onClick={() => {
+        if (window.confirm('Annullare solo questa chiusura locale in conflitto e tornare alla bozza Review remota?')) void run(() => client.resolveGeneric(op.id,'remote'))
+      }}>Riapri Review con dati remoti</button>
     </> : op.conflict?.reason === 'invalid_time' ? <>
       <p>L’orario registrato non è coerente con le sessioni confermate: {show(op.data.at)}. La modifica resta in attesa.</p>
       <label>Orario effettivo confermato<input type="datetime-local" aria-label="Orario effettivo" value={correctedAt} onChange={event => setCorrectedAt(event.target.value)}/></label>

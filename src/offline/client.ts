@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Activity } from '../domain'
 import type { Sprint, SprintActivity, TimeSession } from '../sprint'
 import type { StrategicChange, StrategicLink, StrategicNode, StrategicUpdate } from '../strategy'
+import type { FinalReview, ReviewCandidate, ReviewDraft } from '../review'
 import { applyOperation, emptySnapshot, makeOperation, type OperationKind, type Snapshot, type SyncOperation } from './model'
 import { changeDocument, readDocument, workspaceScope, type OfflineDocument } from './storage'
 
@@ -12,7 +13,7 @@ export type SyncStatus = {
 }
 
 type Listener = () => void
-type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes'
+type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes' | 'sprint_review_drafts' | 'sprint_reviews' | 'review_candidates'
 export type TimeAllocation = 'remote' | 'local' | 'split_remote_first' | 'split_local_first'
 export type TimeChoice = { remote_session_id: string; allocation: TimeAllocation; cut_at: string | null }
 
@@ -33,6 +34,8 @@ function networkFailure(cause: unknown): boolean {
 }
 function touched(op: SyncOperation): string[] {
   const data = op.data
+  if (op.kind.startsWith('review_')) return [`sprint:${data.sprint_id}`, `review:${data.sprint_id}`,
+    ...(op.kind === 'review_finalize' ? ['wip', ...(Object.keys((data.content as {decisions?: object})?.decisions ?? {}).map(id => `activity:${id}`))] : [])]
   if (op.kind.startsWith('strategy_link_')) return [`strategy-link:${data.id}`, `strategy-node:${data.kr_id ?? ''}`, `activity:${data.activity_id ?? ''}`]
   if (op.kind === 'strategy_create') return [`strategy-node:${data.id}`, `strategy-node:${(data.fields as Record<string,unknown>)?.parent_id ?? ''}`]
   if (op.kind.startsWith('strategy_')) return [`strategy-node:${data.id}`]
@@ -53,6 +56,17 @@ function touched(op: SyncOperation): string[] {
 
 function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOperation): Snapshot {
   const data = op.data
+  if (op.kind.startsWith('review_')) {
+    const sprintId = String(data.sprint_id)
+    target.reviewDrafts = [...(target.reviewDrafts ?? []).filter(item => item.sprint_id !== sprintId),
+      ...(previous.reviewDrafts ?? []).filter(item => item.sprint_id === sprintId)]
+    if (op.kind === 'review_finalize') {
+      target.reviews = [...(target.reviews ?? []).filter(item => item.sprint_id !== sprintId),
+        ...(previous.reviews ?? []).filter(item => item.sprint_id === sprintId)]
+      target.reviewCandidates = [...(target.reviewCandidates ?? []).filter(item => item.sprint_id !== sprintId),
+        ...(previous.reviewCandidates ?? []).filter(item => item.sprint_id === sprintId)]
+    }
+  }
   if (op.kind.startsWith('strategy_')) {
     target.strategy ??= { nodes: [], strategicLinks: [], strategicUpdates: [] }
     if (op.kind.startsWith('strategy_link_')) {
@@ -78,7 +92,7 @@ function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOpera
     if (local) target.sprints = [...target.sprints.filter(item => item.id !== sprintId), local]
     target.links = [...target.links.filter(item => item.sprint_id !== sprintId), ...previous.links.filter(item => item.sprint_id === sprintId)]
   }
-  if (op.kind === 'transition' || op.kind === 'sprint_close' || op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') {
+  if (op.kind === 'transition' || op.kind === 'sprint_close' || op.kind === 'review_finalize' || op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') {
     const localIds = new Set(previous.sessions.map(item => item.id))
     target.sessions = [...target.sessions.filter(item => !localIds.has(item.id)), ...previous.sessions]
   }
@@ -90,7 +104,7 @@ function project(remote: Snapshot, operations: SyncOperation[], previous: Snapsh
   for (const op of operations) {
     if (op.kind === 'session_reconcile' || op.kind === 'session_reconcile_many') { view = preserveLocalEntity(view, previous, op); continue }
     try { view = applyOperation(view, op) }
-    catch { view = preserveLocalEntity(view, previous, op) }
+    catch { if (op.kind !== 'sprint_close') view = preserveLocalEntity(view, previous, op) }
   }
   return view
 }
@@ -101,6 +115,7 @@ export class OfflineClient {
   private scope: string | null = null
   private listeners = new Set<Listener>()
   private syncTask: Promise<void> | null = null
+  private syncRequested = false
   private phase: SyncStatus['phase'] = 'locked'
   private message: string | null = null
 
@@ -155,6 +170,8 @@ export class OfflineClient {
     for (let offset = 0; ; offset += 1000) {
       let query = this.supabase.from(table).select('*')
       if (table === 'sprint_activities') query = query.order('sprint_id').order('activity_id')
+      else if (table === 'sprint_review_drafts' || table === 'sprint_reviews') query = query.order('sprint_id')
+      else if (table === 'review_candidates') query = query.order('activity_id').order('sprint_id')
       else query = query.order('id')
       const { data, error } = await query.range(offset, offset + 999)
       if (error) throw error
@@ -163,13 +180,14 @@ export class OfflineClient {
     }
   }
   private async fetchRemote(): Promise<Snapshot> {
-    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges] = await Promise.all([
+    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges, reviewDrafts, reviews, reviewCandidates] = await Promise.all([
       this.rows<Activity>('activities'), this.rows<Sprint>('sprints'),
       this.rows<SprintActivity>('sprint_activities'), this.rows<TimeSession>('time_sessions'),
       this.rows<StrategicNode>('strategic_nodes'), this.rows<StrategicLink>('strategic_links'), this.rows<StrategicUpdate>('strategic_updates'),
-      this.rows<StrategicChange>('strategic_changes')
+      this.rows<StrategicChange>('strategic_changes'), this.rows<ReviewDraft>('sprint_review_drafts'),
+      this.rows<FinalReview>('sprint_reviews'), this.rows<ReviewCandidate>('review_candidates')
     ])
-    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges } }
+    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges }, reviewDrafts, reviews, reviewCandidates }
   }
   private async authorized(): Promise<void> {
     const { data: userData, error: userError } = await this.supabase.auth.getUser()
@@ -182,8 +200,16 @@ export class OfflineClient {
 
   async sync(): Promise<void> {
     if (!this.scope || !this.ownerId) return
-    if (this.syncTask) return this.syncTask
-    this.syncTask = this.runSync().finally(() => { this.syncTask = null })
+    if (this.syncTask) { this.syncRequested = true; return this.syncTask }
+    this.syncTask = (async () => {
+      do {
+        this.syncRequested = false
+        await this.runSync()
+      } while (this.syncRequested && (this.phase === 'online' || this.phase === 'conflict' || this.phase === 'syncing'))
+    })().finally(() => {
+      this.syncTask = null
+      if (this.syncRequested && (this.phase === 'online' || this.phase === 'conflict' || this.phase === 'syncing')) void this.sync()
+    })
     return this.syncTask
   }
   private async runSync(): Promise<void> {
@@ -255,7 +281,9 @@ export class OfflineClient {
         })
         this.document = updated; this.notify()
       }
-      this.phase = updated.operations.some(item => item.status === 'conflict') ? 'conflict' : 'online'
+      updated = await readDocument(scope) ?? updated
+      this.document = updated
+      this.phase = updated.operations.some(item => item.status === 'conflict') ? 'conflict' : updated.operations.length ? 'syncing' : 'online'
       this.message = null; this.notify()
     } catch (cause) {
       const error = cause as { status?: number }
@@ -422,7 +450,8 @@ export class OfflineClient {
             throw new Error('Il livello ora contiene attività diverse: conserva il remoto e riordina esplicitamente dal backlog')
           }
         }
-        if (op.kind === 'sprint_close') op.data.at = new Date().toISOString()
+        if (op.kind === 'sprint_close') throw new Error('La chiusura precedente non è più disponibile: apri la Sprint Review.')
+        if (op.kind === 'review_finalize') throw new Error('Riapri la Review, aggiorna i dati e conferma di nuovo le decisioni prima di chiudere.')
         if (op.kind === 'transition') {
           const active = remoteSnapshot.sprints.find(item => item.lifecycle_state === 'active' || !item.lifecycle_state && !item.closed_at)
           if (!active) throw new Error('Crea o attiva uno Sprint prima di riprovare la transizione')

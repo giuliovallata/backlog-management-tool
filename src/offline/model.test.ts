@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { applyOperation, emptySnapshot, makeOperation, type Snapshot } from './model'
 import type { Activity } from '../domain'
+import { newReview } from '../review'
 
 const owner = '00000000-0000-0000-0000-000000000071'
 const story: Activity = {
@@ -60,11 +61,14 @@ describe('proiezione locale offline', () => {
     expect(() => applyOperation(snapshot, makeOperation(snapshot, 'transition', {
       activity_id: 'a', status: 'in_progress', at: '2026-03-02T10:45:00Z', new_session_id: 'stale', confirmed_switch_from_id: 'a'
     }, 'stale'))).toThrow('è cambiata')
-    expect(() => applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'blocked-close'))).toThrow('Ferma le attività In Progress')
+    expect(() => applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'blocked-close'))).toThrow('Sprint Review')
     snapshot = applyOperation(snapshot, makeOperation(snapshot, 'transition', {
       activity_id: 'b', status: 'todo', at: '2026-03-02T11:00:00Z', new_session_id: null
     }, 'op-5'))
-    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'sprint_close', { id: 's', at: '2026-03-02T11:00:00Z' }, 'op-6'))
+    const review = newReview(snapshot, snapshot.sprints[0])
+    review.decisions = { a: { action:'keep', confirmed:true }, b: { action:'keep', confirmed:true } }
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'review_save', { sprint_id:'s', content:review }, 'op-6'))
+    snapshot = applyOperation(snapshot, makeOperation(snapshot, 'review_finalize', { sprint_id:'s', content:review, at:'2026-03-02T11:00:00Z' }, 'op-7'))
     expect(snapshot.sessions.find(item => item.id === 'session-b')?.ended_at).toBe('2026-03-02T11:00:00Z')
     expect(snapshot.sprints[0].closed_metrics?.actual_seconds).toBe(3600)
     expect(snapshot.sprints[0].closed_metrics?.planned_sp).toBe(5)

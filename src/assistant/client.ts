@@ -1,6 +1,7 @@
 import { offlineClient, supabase } from '../api'
 import type { AssistantTurn, ChatLine, UsageStatus } from './contracts'
 import type { RefinementAdvice } from './refinement'
+import type { ReviewAdvice } from './review'
 
 async function token(): Promise<string> {
   if (!supabase) throw new Error('Accesso non disponibile')
@@ -31,6 +32,14 @@ export async function askRefinement(activityId: string): Promise<RefinementAdvic
     authorization:`Bearer ${await token()}`,'content-type':'application/json'
   }, body:JSON.stringify({ activityId }), cache:'no-store' })
   return result<RefinementAdvice>(response)
+}
+export async function askReview(sprintId: string): Promise<ReviewAdvice> {
+  if (!navigator.onLine) throw new Error('Assistente Review non disponibile offline')
+  await offlineClient?.sync()
+  if (offlineClient?.status().phase !== 'online') throw new Error('Sincronizza prima di usare l’assistente Review')
+  const response = await fetch('/api/review',{method:'POST',headers:{authorization:`Bearer ${await token()}`,'content-type':'application/json'},
+    body:JSON.stringify({sprintId}),cache:'no-store'})
+  return result<ReviewAdvice>(response)
 }
 export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
   if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')
