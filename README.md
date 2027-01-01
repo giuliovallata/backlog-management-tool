@@ -331,14 +331,3 @@ La finalizzazione passa dalla RPC versionata: proprietà, allowlist, versione de
 Android fisico, due dispositivi reali, PostgREST ospitato, aggiornamento effettivo del Service Worker, backup/ripristino Preview ed eventuale AI reale restano verifiche manuali prima dell'approvazione del Product Owner.
 
 Verifiche locali della candidata 0.2.0: `npm run lint` e `npm run typecheck` superati; **112/112 unit test**; `npm run test:db` superato su PostgreSQL 16 isolato con migrazione `00016` fresh e upgrade da `00015`, RLS/RPC, concorrenza, idempotenza, rollback e backup/ripristino; **76/76 E2E** con Chromium e API simulate, senza retry nella corsa finale; build PWA e Pages Functions superate. Nessuna migrazione remota né chiamata AI a pagamento eseguita.
-
-## Incremento 13 · 0.2.1 · Preview
-
-Solo client, nessuna migrazione o nuova variabile. Usare dati di prova su Preview isolata. Verificare [i criteri di accettazione](INCREMENT_13.md) su desktop e Android.
-
-1. Aggiornare la PWA con un’operazione pendente, ricollegarsi e controllare che venga sincronizzata una sola volta.
-2. Con tre Subtask (completato, bloccato, in corso) controllare il riepilogo anche offline, le label KR e il figlio fuori Sprint.
-3. Provare la lettura, la navigazione padre/figlio e il ritorno alla stessa posizione. Uscire dalla modifica con Esc, X e tocco esterno. Provare salvataggio, scarto, permanenza ed errore.
-4. Confrontare i tempi registrati nei dettagli e nel riepilogo, incluso un timer attivo. Verificare su due dispositivi WIP e conflitti.
-5. Con 20 schede a 360 × 800 verificare scorciatoie, drag, cambio stato e annullamento. Ripetere da tastiera su desktop.
-6. In ripianificazione verificare 75 + 45 minuti contro 90 disponibili, poi rimuovere i 75 minuti. Uscire senza confermare e verificare il piano invariato.

@@ -1,8 +1,7 @@
-import { StoryProgress } from './ActivityContext'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { createSprint, offlineClient, removeSprintActivity, updateSprint } from './api'
-import { orderedChildren, formatEstimateMinutes, formatHours, priorities, priorityLabels, statusLabels, type Activity, type Status } from './domain'
+import { formatEstimateMinutes, formatHours, priorities, priorityLabels, statusLabels, type Activity, type Status } from './domain'
 import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState, storySeconds, type Sprint, type SprintActivity, type SprintEntry, type SprintInput, type TimeSession } from './sprint'
 import DailyFocus from './DailyFocus'
 import PlanningPicker from './PlanningPicker'
@@ -72,7 +71,7 @@ function KanbanTime({ entry, sessions, activities, now }: { entry: SprintEntry; 
 
 function KanbanColumn({ status, count, children }: { status: Status; count: number; children: ReactNode }) {
   const { isOver, setNodeRef } = useDroppable({ id: status })
-  return <div ref={setNodeRef} id={`column-${status}`} tabIndex={-1} className={`kanban-column${isOver ? ' kanban-column-over' : ''}`} data-status={status}>
+  return <div ref={setNodeRef} className={`kanban-column${isOver ? ' kanban-column-over' : ''}`} data-status={status}>
     <h2>{statusLabels[status]} <small>{count}</small></h2>{children}
   </div>
 }
@@ -91,7 +90,6 @@ function KanbanCard({ entry, activity, entries, sessions, activities, strategy, 
       onClick={event => { if (activity && (event.detail === 0 || Date.now() - lastDragAt.current > 400)) openActivity(activity) }}>
       <span className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span><span>{entry.type === 'story' ? entry.estimate_points === null ? 'SP mancanti' : `${entry.estimate_points} SP` : entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</span></span>
       <span className="kanban-title">{entry.title}</span>
-      {!closed && entry.type === 'story' && <StoryProgress childrenList={orderedChildren(activities,entry.id)}/>}
       {entry.parent_id && <span className="kanban-parent">↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</span>}
       {activity && <StrategicLabels activity={activity} strategy={strategy}/>}
       {activity?.type === 'story' && readyIssue(activity) && <span className="warning">Story già nello Sprint, ora Da rifinire. Il collegamento resta valido.</span>}
@@ -121,8 +119,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const [retroOpen,setRetroOpen]=useState(false)
   const [chosenHistory, setChosenHistory] = useState('')
   const [busy, setBusy] = useState(false)
-  const [now, setNow] = useState(Date.now)
-  const [showMetrics, setShowMetrics] = useState(false)
+  const [now, setNow] = useState(0)
   const lastDragAt = useRef(0)
   const sensors = useSensors(useSensor(MouseSensor, { activationConstraint: { distance: 6 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 280, tolerance: 8 } }))
@@ -185,20 +182,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const reviewDraft = offlineClient?.snapshot?.()?.reviewDrafts?.find(item => item.sprint_id === sprint.id)
   const initialPlan=offlineClient?.snapshot?.()?.initialPlans?.find(item => item.sprint_id===sprint.id)
   const replans=offlineClient?.snapshot?.()?.replans?.filter(item => item.sprint_id===sprint.id) ?? []
-  const runningSession = !sprint.closed_at && sessions.find(session=>!session.ended_at && session.sprint_id===sprint.id)
-  const running = runningSession && activities.find(item=>item.id===runningSession.activity_id && !item.archived_at)
-  return <main className="content">
-    {running && runningSession && <button className="mobile-running" onClick={()=>openActivity(running)}>
-      <span>In corso · {running.title}</span><strong>{formatDuration(sessionSeconds(runningSession,now))}</strong>
-    </button>}
-    <nav className="column-links" aria-label="Vai alla colonna">
-      {(['todo','in_progress','blocked','done'] as Status[]).map(status=><button type="button" className="secondary" key={status} onClick={()=>{
-        const column=document.getElementById('column-'+status)
-        column?.focus({preventScroll:true})
-        column?.scrollIntoView({block:'start'})
-      }}>{statusLabels[status]} <strong>{entries.filter(item=>item.status===status).length}</strong></button>)}
-    </nav>
-    <div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button className="secondary" onClick={() => setPlanningOpen(true)}>Sprint Planning</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
+  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button className="secondary" onClick={() => setPlanningOpen(true)}>Sprint Planning</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
     {planningOpen && !sprint.closed_at && <SprintPlanningPanel snapshot={fullSnapshot} ownerId={ownerId} status={syncStatus} refresh={refresh} report={report} openActivity={openActivity} onExit={() => setPlanningOpen(false)}/>}
     {reviewOpen && active && !sprint.closed_at && <ReviewPanel sprint={sprint} snapshot={offlineClient?.snapshot?.() ?? { activities, sprints, links, sessions, strategy }} status={syncStatus} refresh={refresh} report={report} onExit={() => setReviewOpen(false)}/>}
     {view==='history'&&retroTarget?.id===sprint.id&&!fullSnapshot.retrospectives?.some(item=>item.sprint_id===sprint.id)&&!retroOpen&&<button onClick={()=>setRetroOpen(true)}>Sprint Retrospective</button>}
@@ -226,8 +210,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
     {view === 'history' && <label>Seleziona Sprint<select value={sprint.id} onChange={event => setChosenHistory(event.target.value)}>{closed.map(item => <option key={item.id} value={item.id}>{item.starts_on} → {item.ends_on}{item.goal ? ` · ${item.goal}` : ''}</option>)}</select></label>}
     {editing && !sprint.closed_at && <SprintForm sprint={sprint} ownerId={ownerId} refresh={refresh} report={report} cancel={() => setEditing(false)}/>}
     {!sprint.closed_at && <details><summary>Rivaluta capacità residua e ripianifica</summary><SprintReplanPanel sprint={sprint} snapshot={offlineClient?.snapshot?.() ?? {activities,sprints,links,sessions,strategy}} status={syncStatus} refresh={refresh} report={report}/></details>}
-    {metrics && <button type="button" className="secondary metrics-toggle" aria-expanded={showMetrics} aria-controls="sprint-stats" onClick={()=>setShowMetrics(!showMetrics)}>{showMetrics?'Nascondi':'Mostra'} capacità e avanzamento</button>}
-    {metrics && <section id="sprint-stats" className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatEstimateMinutes(metrics.independent_task_estimate_minutes)}</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
+    {metrics && <section className="metrics" aria-label="Capacità e avanzamento"><div>Ore dichiarate<strong>{formatHours(metrics.capacity_minutes)} h</strong></div><div>Ore effettive<strong>{formatDuration(metrics.actual_seconds)}</strong></div><div>Tempo residuo<strong>{metrics.capacity_minutes * 60 < metrics.actual_seconds ? '-' : ''}{formatDuration(Math.abs(metrics.capacity_minutes * 60 - metrics.actual_seconds))}</strong></div><div>Task indipendenti stimati<strong>{formatEstimateMinutes(metrics.independent_task_estimate_minutes)}</strong></div><div>SP pianificabili<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div><div>Attività completate<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></section>}
     {capacityWarning && <p className="warning" role="status">La pianificazione supera la capacità dichiarata.</p>}
     {!sprint.closed_at && active && metrics && <PlanningPicker sprint={active} activities={activities} links={links} metrics={metrics} refresh={refresh} report={report} openActivity={openActivity}/>}
     <p className="kanban-hint">Trascina una scheda in un’altra colonna. Su touch, tieni premuto prima di trascinare. Per la tastiera, usa Cambia stato nella scheda.</p>
