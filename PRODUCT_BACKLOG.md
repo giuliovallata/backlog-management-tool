@@ -46,3 +46,49 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 
 ## Stato e pianificazione
 Incrementi 1–11 rilasciati e approvati: baseline 0.1.9 su main, merge PR #30 commit c342751, migrazioni fino a 00015, Issue #29 chiusa. Incremento 12 autorizzato (Issue #31), specifica INCREMENT_12.md, branch increment-12, candidata 0.2.0. Ricorrenze, notifiche, analytics e previsione storica della durata delle singole Story restano futuri.
+
+## US15 — Consultazione delle schede
+
+[Incremento 13](INCREMENT_13.md) · US15.1–7 in verifica. Restano da rifinire le seguenti proposte.
+
+### US15.8 — Ritrovare un’attività senza perdere la gerarchia (High)
+
+Come utente voglio cercare per testo e combinare i filtri, per ritrovare anche un Subtask di cui non ricordo la Story.
+
+- **AC1** — La ricerca trova titolo e descrizione. Cercando “Preparare le domande” compare la Story espansa con il figlio evidenziato. I filtri per tipo restano Tutte, User Story e Task.
+- **AC2** — Stato, Sprint attivo, scadenza e KR si possono combinare. Il conteggio indica le corrispondenze. Un comando azzera i filtri e ripristina ordine e gruppi. La ricerca funziona anche sui dati offline.
+
+### US15.9 — Riconoscere scadenze e appartenenza allo Sprint (High)
+
+Come utente voglio capire quali attività richiedono attenzione e quali sono già pianificate, direttamente dall’anteprima.
+
+- **AC1** — Backlog e Kanban distinguono “Scade oggi”, “Scade domani” e “Scaduta da N giorni” con la data locale accessibile. Le attività Done non generano allarmi di ritardo.
+- **AC2** — Il Backlog indica l’appartenenza allo Sprint attivo. Nella Kanban la colonna continua a indicare lo stato. I comandi di riordino inutilizzabili non sottraggono spazio al titolo e il riordino da tastiera rimane disponibile.
+
+### US15.10 — Collegare i dati dalla scheda senza riaprirla (Medium)
+
+Come utente voglio completare una nuova attività e consultarne i KR dalla stessa scheda, per evitare di ripercorrere il Backlog.
+
+- **AC1** — “Salva e continua” crea una sola attività e mantiene il dettaglio aperto, rendendo disponibili le azioni Sprint e KR. Restano validi Definition of Ready, conferme e selezione dei soli KR collegabili nel trimestre corrente.
+- **AC2** — I KR attivi precedono lo storico separato. Aprire un KR mostra Objective, valore, target e progresso. Tornando all’attività ritrovo la posizione e le modifiche. Aprire un collegamento non lo rimuove.
+
+### US15.11 — Distinguere le modifiche locali e risolvere i conflitti (High)
+
+Come utente voglio sapere quale scheda attende sincronizzazione e scegliere quale modifica conservare usando termini comprensibili.
+
+- **AC1** — Le schede interessate mostrano “In attesa” o “Conflitto”. Dopo la sincronizzazione l’indicazione scompare. Il riepilogo globale resta disponibile.
+- **AC2** — Per un conflitto sullo stesso campo leggo titolo dell’attività, nome del campo, originale, valore di questo dispositivo e valore sincronizzato. I riferimenti sono leggibili e i dati tecnici non sostituiscono le spiegazioni. Uscendo senza conferma il conflitto resta aperto. Un nuovo tentativo non duplica l’operazione.
+
+### US15.12 — Passare tra Planning, Review e Retrospective senza confondere le bozze (Medium)
+
+Come utente voglio riconoscere il percorso attivo e riprendere la bozza giusta senza rischiare di abbandonarne un’altra.
+
+- **AC1** — Aprendo la Review durante un Planning in bozza resta visibile un solo percorso con il nome dello Sprint e i comandi relativi. Rientrando nel Planning ritrovo dati e passaggio precedente. Restano i vincoli di attivazione dopo la Retrospective.
+- **AC2** — Nel Planning “Apri scheda” e “Rifinisci” portano alle rispettive viste. Le Story non Ready mostrano i requisiti mancanti. La selezione aggiorna i totali di SP e tempo separatamente e non espone il rank tecnico.
+
+### US15.13 — Distinguere lo stato alla chiusura da quello attuale (High)
+
+Come utente voglio leggere le attività dello Sprint concluso nel loro contesto storico, per sapere cosa avevo effettivamente consegnato.
+
+- **AC1** — La scheda storica si apre in sola lettura, con Sprint e data di chiusura. Non presenta istruzioni di trascinamento o modifica. I dati non salvati alla chiusura sono indicati come non disponibili.
+- **AC2** — Dopo la modifica di una Story riportata nel Backlog, lo storico continua a mostrare i dati conservati alla chiusura. “Apri attività attuale” è un’azione separata e compare solo se la scheda è ancora accessibile.
