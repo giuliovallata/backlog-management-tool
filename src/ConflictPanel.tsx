@@ -89,6 +89,11 @@ function ConflictCard({ op, client, report, requestTransitionConfirmation }: { o
       <button disabled={busy} onClick={() => {
         if (window.confirm('Annullare solo questa attivazione locale in conflitto e conservare la bozza Planning remota?')) void run(() => client.resolveGeneric(op.id,'remote'))
       }}>Conserva bozza e rivedi Planning</button>
+    </> : op.kind === 'retro_finalize' ? <>
+      <p>La Retrospective non è stata finalizzata sul server: {show(op.conflict?.reason)}. La bozza resta disponibile; verifica l’azione precedente e conferma di nuovo.</p>
+      <button disabled={busy} onClick={() => {
+        if (window.confirm('Annullare solo questa finalizzazione locale in conflitto e tornare alla bozza Retro remota?')) void run(() => client.resolveGeneric(op.id,'remote'))
+      }}>Riapri Retrospective con dati remoti</button>
     </> : op.kind === 'review_finalize' ? <>
       <p>La Review non è stata finalizzata sul server: {show(op.conflict?.reason)}. La bozza resta disponibile. Riaprila, aggiorna i dati e riconferma le decisioni interessate prima di tentare di nuovo.</p>
       <button disabled={busy} onClick={() => {

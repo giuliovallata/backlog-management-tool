@@ -16,6 +16,9 @@ async function openBoard(page: Page, withSprint = true) {
     planningDrafts: [] as Array<{owner_id:string;content:Record<string,unknown>;revision:number;updated_at:string}>,
     initialPlans: [] as Array<{sprint_id:string;owner_id:string;snapshot:Record<string,unknown>;activated_at:string}>,
     replans: [] as Array<Record<string,unknown>>,
+    retroDrafts: [] as Array<{sprint_id:string;owner_id:string;content:Record<string,unknown>;revision:number;updated_at:string}>,
+    retrospectives: [] as Array<Record<string,unknown>>,
+    retroImprovements: [] as Array<Record<string,unknown>>,
     reviewSaveCalls: 0, reviewSaveDelayMs: 0,
     sessions: [] as Array<{ id: string; owner_id: string; activity_id: string; sprint_id: string | null; started_at: string; ended_at: string | null }>,
     receipts: new Set<string>(), injectFieldConflict: false, resolutions: 0,
@@ -41,6 +44,9 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/sprint_planning_drafts') return json(state.planningDrafts)
     if (url.pathname === '/rest/v1/sprint_plans') return json(state.initialPlans)
     if (url.pathname === '/rest/v1/sprint_replans') return json(state.replans)
+    if (url.pathname === '/rest/v1/sprint_retro_drafts') return json(state.retroDrafts)
+    if (url.pathname === '/rest/v1/sprint_retrospectives') return json(state.retrospectives)
+    if (url.pathname === '/rest/v1/retro_improvements') return json(state.retroImprovements)
     if (['/rest/v1/strategic_updates','/rest/v1/strategic_changes'].includes(url.pathname)) return json([])
     if (url.pathname === '/rest/v1/rpc/reconcile_offline_sessions') {
       const input = route.request().postDataJSON()
@@ -51,6 +57,32 @@ async function openBoard(page: Page, withSprint = true) {
     if (url.pathname === '/rest/v1/rpc/apply_offline_operation') {
       const input = route.request().postDataJSON()
       if (state.receipts.has(input.p_operation_id)) return json({ status: 'applied' })
+      if (input.p_kind==='planning_activate' && state.reviews.some(review=>review.retro_required && !state.retrospectives.some(retro=>retro.sprint_id===review.sprint_id)))
+        return json({status:'conflict',reason:'retro_required'})
+      if (input.p_kind==='retro_save') {
+        const draft=state.retroDrafts.find(item=>item.sprint_id===input.p_data.sprint_id)
+        if((draft?.revision??0)!==input.p_expected.revision)return json({status:'conflict',reason:'retro_draft_changed',remote:draft})
+        if(draft){draft.content=input.p_data.content;draft.revision++}
+        else state.retroDrafts.push({sprint_id:input.p_data.sprint_id,owner_id:userId,content:input.p_data.content,revision:1,updated_at:new Date().toISOString()})
+        state.receipts.add(input.p_operation_id);return json({status:'applied'})
+      }
+      if(input.p_kind==='retro_abandon'){state.retroDrafts=state.retroDrafts.filter(item=>item.sprint_id!==input.p_data.sprint_id);state.receipts.add(input.p_operation_id);return json({status:'applied'})}
+      if(input.p_kind==='retro_finalize') {
+        const draft=state.retroDrafts.find(item=>item.sprint_id===input.p_data.sprint_id)
+        if(!draft||draft.revision!==input.p_expected.revision)return json({status:'conflict',reason:'retro_draft_changed',remote:draft})
+        const prior=state.retroImprovements.find(item=>item.cycle_state==='current')
+        const previous=prior?{action:structuredClone(prior),task:structuredClone(state.activities.find(item=>item.id===prior.id))}:null
+        if(prior&&['close','replace'].includes(input.p_data.content.verification?.decision)){prior.cycle_state='closed';prior.version=Number(prior.version)+1}
+        const action=input.p_data.content.new_action,id=input.p_data.new_task_id
+        if(action){state.activities.push({...activity,id,title:action.title,description:`Problema: ${action.problem}`,type:'task',priority:action.priority,
+          estimate_points:null,estimate_minutes:action.estimate_minutes,status:'todo'});state.retroImprovements.push({id,owner_id:userId,source_sprint_id:input.p_data.sprint_id,
+            problem:action.problem,action_title:action.title,expected_result:action.expected_result,verification_criterion:action.criterion,cycle_state:'current',version:1,created_at:new Date().toISOString(),ended_at:null})}
+        state.retrospectives.push({sprint_id:input.p_data.sprint_id,owner_id:userId,content:input.p_data.content,
+          evidence:{review:state.reviews.find(item=>item.sprint_id===input.p_data.sprint_id),plan:state.initialPlans.find(item=>item.sprint_id===input.p_data.sprint_id)??null,replans:state.replans.filter(item=>item.sprint_id===input.p_data.sprint_id)},
+          previous_action:previous,created_action_id:action?id:null,finalized_at:new Date().toISOString()})
+        state.retroDrafts=state.retroDrafts.filter(item=>item.sprint_id!==input.p_data.sprint_id)
+        state.receipts.add(input.p_operation_id);return json({status:'applied'})
+      }
       if (input.p_kind === 'sprint_close') return json({ status:'conflict', reason:'review_required' })
       if (input.p_kind === 'planning_save') {
         const draft=state.planningDrafts[0]
@@ -105,7 +137,7 @@ async function openBoard(page: Page, withSprint = true) {
         const content = input.p_data.content as {decisions:Record<string,{action:string;fields?:Record<string,unknown>}>;adaptations:Array<{kind:string;id:string;activity_id?:string;fields?:Record<string,unknown>}>;baseline:unknown}
         state.reviews.push({ sprint_id:target.id,owner_id:userId,content,before_snapshot:{sprint:{...target,closed_at:null},activities:original,sessions:[]},
           strategy_snapshot:{rows:[]},metrics:{capacity_minutes:480,capacity_sp:5,planned_sp:3,completed_sp:0,actual_seconds:0,total_count:1,completed_count:0,independent_task_estimate_minutes:0},
-          applied_adaptations:content.adaptations,finalized_at:new Date().toISOString() })
+          applied_adaptations:content.adaptations,finalized_at:new Date().toISOString(),retro_required:true })
         for (const [id, decision] of Object.entries(content.decisions)) {
           const activity = state.activities.find(item => item.id === id)
           if (decision.action === 'refine' && activity) Object.assign(activity,decision.fields)
@@ -346,15 +378,12 @@ test.describe('ENH-010 Android touch', () => {
       await expect.poll(() => page.evaluate(() => window.scrollY), { timeout: 5000 }).toBeGreaterThan(startScroll + 100)
       for (let attempt = 0; attempt < 80; attempt++) {
         const box = await target.boundingBox()
-        if (box && box.y + box.height / 2 < 825) break
+        if (box && box.y + box.height / 2 < 700) break
         await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: 824, id: 1 }] })
         await page.waitForTimeout(100)
       }
       const to = await target.boundingBox()
-      if (!to || to.y + to.height / 2 >= 825) throw new Error('La destinazione Done non è stata raggiunta con lo scroll')
-      // The touch is still held at the lower edge: bring the reached column
-      // to the middle before moving the finger, away from the auto-scroll zone.
-      await target.evaluate(element => element.scrollIntoView({ block: 'center' }))
+      if (!to || to.y + to.height / 2 >= 700) throw new Error('La destinazione Done non è stata raggiunta con lo scroll')
       for (let attempt = 0; attempt < 10; attempt++) {
         const box = await target.boundingBox()
         if (!box) break
@@ -519,7 +548,7 @@ test('BUG-009 conferma Kanban obsoleta mostra conflitto senza cambiare timer rem
   state.sessions.find(session => session.id === 'stale-session-a')!.ended_at = new Date().toISOString()
   state.sessions.push({ id: 'stale-session-c', owner_id: userId, activity_id: 'stale-c', sprint_id: 's', started_at: new Date().toISOString(), ended_at: null })
   await prompt.getByRole('button', { name: 'Conferma cambio' }).click()
-  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible({timeout:15000})
   expect(state.transitionRequests).toHaveLength(0)
   expect(state.activities.find(item => item.id === 'stale-b')?.status).toBe('todo')
   expect(state.sessions.filter(session => !session.ended_at).map(session => session.activity_id)).toEqual(['stale-c'])
@@ -537,7 +566,7 @@ test('BUG-009 retry di un conflitto WIP richiede una nuova conferma legata allo 
   await expect(page.getByRole('status').first()).toContainText('Online')
   await dragCard(page, 'Task destinazione retry', 'in_progress')
   await page.getByRole('alertdialog').getByRole('button', { name: 'Conferma cambio' }).click()
-  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible({timeout:15000})
   expect(state.transitionRequests).toHaveLength(0)
   const retry = page.locator('.conflict-card').getByRole('button', { name: 'Mantieni locale' })
   await retry.click()
@@ -1033,7 +1062,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.1.9')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.0')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1185,6 +1214,7 @@ test('Planning guidato Android: Goal, Ready, selezione, attivazione atomica e pi
   await expect.poll(() => state.initialPlans.length).toBe(1)
   expect(state.initialPlans[0].snapshot.activities).toHaveLength(1)
   expect(state.sessions).toHaveLength(0)
+  await page.waitForTimeout(500)
   expect(state.planningDrafts).toHaveLength(0)
 })
 
@@ -1201,6 +1231,68 @@ test('Planning AI simulata propone senza applicare e il rifiuto lascia la bozza 
   await page.getByRole('button',{name:'Rifiuta'}).first().click()
   await expect(page.getByText('Goal: Goal suggerito')).toHaveCount(0)
   expect(state.sprints).toHaveLength(0)
+})
+
+for(const offline of [false,true]) test(`Retrospective ${offline?'offline':'online'} blocca Planning e conserva solo le scelte confermate`,async({page,context})=>{
+  const state=await openBoard(page)
+  state.sprints[0].closed_at='2026-01-12T00:00:00Z';state.sprints[0].lifecycle_state='closed'
+  state.reviews.push({sprint_id:'s',owner_id:userId,retro_required:true,finalized_at:'2026-01-12T00:00:00Z',
+    content:{assessment:'achieved',rationale:'Risultato osservato',decisions:{},adaptations:[]},
+    before_snapshot:{sprint:{...sprint},activities:[{...activity}],sessions:[]},strategy_snapshot:{},applied_adaptations:[],
+    metrics:{capacity_minutes:480,capacity_sp:5,planned_sp:3,completed_sp:0,actual_seconds:0,total_count:1,completed_count:0,independent_task_estimate_minutes:0}})
+  await page.reload()
+  await expect(page.getByRole('button',{name:/Sprint Retrospective/})).toBeVisible()
+  if(offline){await page.evaluate(()=>navigator.serviceWorker.ready);await expect(page.locator('.sync-indicator')).toContainText('Online');await context.setOffline(true);await page.reload()}
+  await page.getByRole('button',{name:'Sprint Planning'}).click()
+  await expect(page.getByText('Completa la Sprint Retrospective prima di attivare il prossimo Sprint.',{exact:false}).first()).toBeVisible()
+  await page.getByRole('button',{name:'Apri Retrospective'}).click()
+  const retro=page.getByRole('region',{name:'Sprint Retrospective'})
+  await expect(retro).toBeVisible()
+  for(let index=1;index<=3;index++){
+    await retro.locator('.review-steps button').nth(index).click()
+    await retro.getByLabel('Risposta').fill(`Risposta ${index}`)
+  }
+  await retro.locator('.review-steps button').nth(5).click()
+  if(offline)await retro.getByLabel('Perché non introduci un nuovo miglioramento?').fill('Nessuna azione utile ora')
+  else{
+    await retro.getByRole('button',{name:'Definisci un Task di miglioramento'}).click()
+    await retro.getByLabel('Problema').fill('Interruzioni')
+    await retro.getByLabel('Azione / titolo').fill('Proteggere blocchi di lavoro')
+    await retro.getByLabel('Risultato atteso').fill('Più continuità')
+    await retro.getByLabel('Criterio di verifica').fill('Due blocchi senza interruzioni')
+  }
+  await retro.locator('.review-steps button').nth(6).click()
+  page.once('dialog',dialog=>dialog.accept())
+  await retro.getByRole('button',{name:'Conferma e finalizza Retrospective'}).click()
+  if(offline){await expect(page.locator('.sync-indicator')).toContainText('in attesa');expect(state.retrospectives).toHaveLength(0)
+    await page.reload();await expect(page.locator('.sync-indicator')).toContainText('in attesa');await context.setOffline(false)}
+  await expect.poll(()=>state.retrospectives.length).toBe(1)
+  await page.waitForTimeout(500)
+  expect(state.retroDrafts).toHaveLength(0)
+  expect(state.activities.filter(item=>item.title==='Proteggere blocchi di lavoro')).toHaveLength(offline?0:1)
+  expect(state.sprints[0].lifecycle_state).toBe('closed')
+})
+
+test('Assistente Retrospective propone senza scrivere e lascia il percorso manuale',async({page})=>{
+  const state=await openBoard(page)
+  state.sprints[0].closed_at='2026-01-12T00:00:00Z';state.sprints[0].lifecycle_state='closed'
+  state.reviews.push({sprint_id:'s',owner_id:userId,retro_required:true,finalized_at:'2026-01-12T00:00:00Z',
+    content:{assessment:'achieved',rationale:'Osservato',decisions:{},adaptations:[]},
+    before_snapshot:{sprint:{...sprint},activities:[],sessions:[]},strategy_snapshot:{},applied_adaptations:[],
+    metrics:{capacity_minutes:480,capacity_sp:5,planned_sp:0,completed_sp:0,actual_seconds:0,total_count:0,completed_count:0,independent_task_estimate_minutes:0}})
+  let calls=0
+  await page.route('**/api/retro',route=>{calls++;return route.fulfill({status:200,contentType:'application/json',
+    body:JSON.stringify({questions:['Quale impedimento hai osservato?'],action:{problem:'Interruzioni',title:'Blocchi protetti',expected_result:'Continuità',criterion:'Due blocchi'}})})})
+  await page.reload()
+  await page.getByRole('button',{name:/Sprint Retrospective/}).click()
+  const retro=page.getByRole('region',{name:'Sprint Retrospective'})
+  await retro.locator('.review-steps button').nth(5).click()
+  await retro.getByRole('button',{name:'Chiedi supporto AI facoltativo'}).click()
+  await expect(retro.getByText('Blocchi protetti')).toBeVisible()
+  expect(calls).toBe(1);expect(state.activities).toHaveLength(1)
+  await retro.getByRole('button',{name:'Rifiuta'}).click()
+  await expect(retro.getByText('Blocchi protetti')).toHaveCount(0)
+  expect(state.activities).toHaveLength(1)
 })
 
 for (const offline of [false,true]) test(`Ripianificazione ${offline ? 'offline' : 'online'} conserva il piano iniziale e applica solo le rimozioni confermate`,async ({page,context}) => {

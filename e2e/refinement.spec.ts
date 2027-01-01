@@ -31,7 +31,7 @@ async function open(page: Page) {
     if (url.pathname === '/rest/v1/activities') return reply(state.activities)
     if (url.pathname === '/rest/v1/sprints') return reply([sprint])
     if (url.pathname === '/rest/v1/sprint_activities') return reply(state.sprintLinks)
-    if (url.pathname === '/rest/v1/time_sessions' || url.pathname.startsWith('/rest/v1/strategic_') || ['/rest/v1/sprint_review_drafts','/rest/v1/sprint_reviews','/rest/v1/review_candidates','/rest/v1/sprint_planning_drafts','/rest/v1/sprint_plans','/rest/v1/sprint_replans'].includes(url.pathname)) return reply([])
+    if (url.pathname === '/rest/v1/time_sessions' || url.pathname.startsWith('/rest/v1/strategic_') || ['/rest/v1/sprint_review_drafts','/rest/v1/sprint_reviews','/rest/v1/review_candidates','/rest/v1/sprint_planning_drafts','/rest/v1/sprint_plans','/rest/v1/sprint_replans','/rest/v1/sprint_retro_drafts','/rest/v1/sprint_retrospectives','/rest/v1/retro_improvements'].includes(url.pathname)) return reply([])
     if (url.pathname === '/rest/v1/rpc/apply_offline_operation') {
       const request = route.request().postDataJSON()
       state.operations.push(request.p_kind)

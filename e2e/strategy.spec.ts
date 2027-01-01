@@ -5,7 +5,7 @@ const token=`${Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('ba
 const story={id:'30000000-0000-0000-0000-000000000151',owner_id:owner,title:'Story strategica',description:'',type:'story',parent_id:null,priority:'high',rank:1024,status:'todo',estimate_points:3,estimate_minutes:null,due_date:null,archived_at:null,legacy_wip:false,created_at:'',updated_at:'',sync_version:1}
 async function open(page: Page) {
   const state={nodes:[] as Record<string,unknown>[],links:[] as Record<string,unknown>[],activities:[story] as Array<typeof story>,updates:[] as Record<string,unknown>[],
-    changes:[] as Record<string,unknown>[],ops:[] as string[],assistantTurn:null as unknown,assistantCalls:0}
+    changes:[] as Record<string,unknown>[],ops:[] as string[],receipts:new Set<string>(),assistantTurn:null as unknown,assistantCalls:0}
   await page.route('https://example.supabase.co/**',async route=>{
     const path=new URL(route.request().url()).pathname
     const reply=(body:unknown)=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body),headers:{'access-control-allow-origin':'*'}})
@@ -18,9 +18,9 @@ async function open(page: Page) {
     if(path==='/rest/v1/strategic_links')return reply(state.links)
     if(path==='/rest/v1/strategic_updates')return reply(state.updates)
     if(path==='/rest/v1/strategic_changes')return reply(state.changes)
-    if(['/rest/v1/sprint_review_drafts','/rest/v1/sprint_reviews','/rest/v1/review_candidates','/rest/v1/sprint_planning_drafts','/rest/v1/sprint_plans','/rest/v1/sprint_replans'].includes(path))return reply([])
+    if(['/rest/v1/sprint_review_drafts','/rest/v1/sprint_reviews','/rest/v1/review_candidates','/rest/v1/sprint_planning_drafts','/rest/v1/sprint_plans','/rest/v1/sprint_replans','/rest/v1/sprint_retro_drafts','/rest/v1/sprint_retrospectives','/rest/v1/retro_improvements'].includes(path))return reply([])
     if(path==='/rest/v1/rpc/apply_strategic_operation'){
-      const op=route.request().postDataJSON();state.ops.push(op.p_kind)
+      const op=route.request().postDataJSON();if(state.receipts.has(op.p_operation_id))return reply({status:'applied'});state.ops.push(op.p_kind)
       if(op.p_kind==='strategy_create')state.nodes.push({...op.p_data.fields,id:op.p_data.id,owner_id:owner,archived_at:null,
         created_at:new Date().toISOString(),updated_at:new Date().toISOString(),sync_version:1})
       if(op.p_kind==='strategy_update'){
@@ -42,7 +42,7 @@ async function open(page: Page) {
         state.updates.push({id:op.p_operation_id,owner_id:owner,node_id:op.p_data.id,value:op.p_data.value,qualitative:op.p_data.qualitative,
           origin:op.p_data.origin,at:new Date().toISOString(),operation_id:op.p_operation_id})
       }
-      return reply({status:'applied'})
+      state.receipts.add(op.p_operation_id);return reply({status:'applied'})
     }
     return route.fulfill({status:404,body:'{}'})
   })

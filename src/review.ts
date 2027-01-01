@@ -19,7 +19,7 @@ export type ReviewBaseline = {
 }
 export type ReviewDraft = { sprint_id: string; owner_id: string; content: ReviewContent; revision: number; updated_at: string }
 export type FinalReview = { sprint_id: string; owner_id: string; content: ReviewContent; before_snapshot: Record<string, unknown>;
-  strategy_snapshot: Record<string, unknown>; metrics: SprintMetrics; applied_adaptations: ReviewAdaptation[]; finalized_at: string }
+  strategy_snapshot: Record<string, unknown>; metrics: SprintMetrics; applied_adaptations: ReviewAdaptation[]; finalized_at: string; retro_required?: boolean }
 export type ReviewCandidate = { activity_id: string; sprint_id: string; owner_id: string; review_id: string; superseded_at: string | null }
 
 export function reviewBaseline(snapshot: Snapshot, sprint: Sprint): ReviewBaseline {

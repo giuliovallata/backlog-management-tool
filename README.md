@@ -1,6 +1,6 @@
 # Backlog Management Tool
 
-Incrementi 1–10 del backlog personale. Include accesso Supabase, Product Backlog e Refinement, Sprint settimanali e Review obbligatoria, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
+Incrementi 1–12 del backlog personale. Include accesso Supabase, Product Backlog e Refinement, Sprint Planning, Review e Retrospective, Kanban, Time Tracking, lavoro offline, assistente AI testuale/vocale su richiesta, OKR e Daily Focus. L'interfaccia è in italiano. Le etichette di priorità e stato sono in inglese come richiesto.
 
 ## Requisiti
 
@@ -14,7 +14,7 @@ I test automatici simulano tutte le API AI; non richiedono credito OpenAI, Cloud
 ## Database e account
 
 1. Crea un progetto Supabase o avvia Supabase localmente. Disabilita le nuove registrazioni pubbliche nelle impostazioni di Auth prima di usare l'app.
-2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6, `00011` la protezione BUG-009, `00012` il vincolo Ready, `00013` corregge BUG-010, `00014` aggiunge la Review e `20260101000015_sprint_planning.sql` introduce il Planning. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR la `00015` viene applicata soltanto a PostgreSQL locali isolati; nessuna migrazione remota viene eseguita.**
+2. Esegui nell'ordine le migrazioni in `supabase/migrations/` tramite Supabase CLI (`supabase db push` per un progetto collegato) oppure nel SQL Editor del progetto. Le `00000`–`00008` costituiscono la baseline degli Incrementi 1–4; `00009` aggiunge l'Incremento 5, `00010` le fondazioni dell'Incremento 6, `00011` la protezione BUG-009, `00012` il vincolo Ready, `00013` corregge BUG-010, `00014` aggiunge la Review, `00015` il Planning e `20260101000016_sprint_retrospective.sql` la Retrospective. Le migrazioni precedenti restano immutate; non riapplicarle a un progetto che le ha già registrate. **Durante questa PR la `00016` viene applicata soltanto a PostgreSQL locali isolati; nessuna migrazione remota viene eseguita.**
 3. Crea o invita un utente da **Authentication → Users**. Copia il suo UUID, quindi esegui nel SQL Editor amministrativo `insert into public.authorized_users(user_id) values ('UUID_UTENTE');`. Inserisci solo gli account autorizzati. Non mettere UUID personali nei file versionati.
 4. Copia `.env.example` in `.env.local` e imposta URL del progetto e chiave **publishable/anon** dalla console Supabase. Non usare mai la chiave service role nel browser.
 
@@ -29,7 +29,7 @@ npm ci
 npm run dev
 ```
 
-Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–11; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
+Apri l'indirizzo locale stampato da Vite. `npm run dev` serve la UI e il lavoro manuale degli Incrementi 1–12; gli endpoint `/api/*` dell'assistente richiedono Pages Functions. Per provarli localmente, configura `.dev.vars` come sotto ed esegui `npm run dev:pages`, che compila la PWA e avvia Pages con Functions. L'AI rimane disabilitata finché `AI_ENABLED=false`. Per i controlli automatici:
 
 ```bash
 npm run lint
@@ -38,6 +38,7 @@ npm run test
 npm run test:db
 npm run test:e2e
 npm run build
+npx wrangler pages functions build
 ```
 
 Per `npm run test:e2e`, installa Chromium di Playwright con `npx playwright install chromium` se necessario, oppure imposta `CHROMIUM_PATH` al browser Chromium locale. Playwright usa la build PWA e risposte Supabase/API simulate: copre layout desktop/mobile, regressioni Inc1–4, strategia, assistente, voce simulata, coda, retry e conflitti. `test:db` verifica le funzioni PostgreSQL su un database temporaneo, compreso upgrade da dati Inc2, budget concorrente, transizioni e modifiche strategiche concorrenti. Queste prove non equivalgono a una verifica su Supabase, provider AI o Android reali.
@@ -301,3 +302,32 @@ La ripianificazione durante lo Sprint registra una nuova capacità **residua da 
 Android fisico, due dispositivi reali, RLS/PostgREST ospitati, aggiornamento PWA effettivo, backup/ripristino Preview, eventuale AI reale e approvazione del Product Owner restano verifiche manuali separate dal rilascio.
 
 Verifiche locali della candidata 0.1.9: lint e typecheck superati; **107/107 unit test**; `npm run test:db` superato su PostgreSQL 16 isolato con migrazione `00015`, upgrade da `00014`, RLS/RPC, concorrenza, rollback e backup/ripristino; **73/73 E2E** con Chromium e API simulate; build PWA e Pages Functions superate. Nessuna migrazione remota o chiamata AI a pagamento eseguita.
+
+## Incremento 12: Sprint Retrospective (Issue #31)
+
+La candidata **0.2.0** aggiunge la Retrospective nella sezione Sprint dopo la Review finalizzata. Per le Review create dopo la migrazione `00016`, una Retro conclusa è necessaria prima di **attivare** un nuovo Sprint; il Planning può restare in bozza. Le Review già presenti al momento della migrazione offrono una Retro facoltativa e non bloccano Sprint storici o già attivi. Una bozza Retro si salva e si riprende, anche offline, senza modificare attività o timer fino alla conferma finale.
+
+Il percorso mostra le evidenze congelate di Review e piano iniziale: Goal ed esito, capacità, tempo, SP, attività Done/non Done e ripianificazioni. Il tempo effettivo è distinto per Task, Story e Subtask contando ogni sessione una volta; se lo snapshot contiene intervalli sovrapposti o dati incompleti, il dettaglio è dichiarato non disponibile senza inventare una ripartizione. Tre domande richiedono risposte esplicite; l'utente può dichiarare “Nessun elemento da segnalare”. La verifica di un miglioramento precedente distingue risultato, stato del Task e scelta di mantenere, chiudere o sostituire l'azione. Si può creare un solo nuovo Task di miglioramento, con problema, risultato atteso e criterio di verifica; stima e priorità restano scelte manuali. Il Task nasce To Do nel Product Backlog e compare come candidato nel Planning, senza essere pianificato automaticamente. È possibile motivare la scelta di non crearne uno. Lo storico conserva snapshot e valutazioni successive senza riscrivere le Retro precedenti. Gli Sprint legacy senza Retro mostrano “Retrospective non disponibile”.
+
+La finalizzazione passa dalla RPC versionata: proprietà, allowlist, versione della bozza, evidenze e unicità del miglioramento sono ricontrollate nella stessa transazione che salva lo storico e l'eventuale Task. Una ricevuta permette il retry idempotente. Il blocco dell'attivazione opera anche per vecchi client e replay offline; conflitti di evidenze o finalizzazioni concorrenti richiedono nuova conferma. Una conferma offline rimane locale e pendente fino alla risposta server. L'assistente facoltativo `/api/retro` usa contesto autorizzato lato server, allowlist e budget AI esistenti: propone domande e un'azione modificabile, senza scritture automatiche, stime, priorità o giudizi di efficacia. `AI_ENABLED=false` resta il default; i test usano API simulate.
+
+`20260101000016_sprint_retrospective.sql` aggiunge il flag di obbligo alle nuove Review e tre tabelle con RLS di sola lettura per il proprietario autorizzato. Le scritture sono riservate alla RPC; un indice parziale garantisce una sola azione corrente per proprietario. Le migrazioni `00000`–`00015`, lo schema IndexedDB, le sessioni e i dati storici restano invariati. Per l'avvio locale valgono `.env.example` e i comandi generali di questo README.
+
+### Upgrade e ripristino isolati
+
+1. Da una copia **isolata** della 0.1.9 esporta schema, dati, versioni delle migrazioni e conteggi di Review, Sprint, attività, sessioni, piani, ricevute e audit. Conserva anche le code IndexedDB sui dispositivi di prova. Non usare dati di produzione nei test automatici.
+2. Ripristina la copia in un secondo database di prova, applica solo `00016` dopo `00015` e verifica conteggi, Review legacy facoltative, permessi, RLS e il blocco di nuove attivazioni dopo una nuova Review. `npm run test:db` esegue upgrade, migrazione fresh, concorrenza e dump/ripristino con PostgreSQL 16 effimero. Nessun comando di sviluppo applica la migrazione a Supabase remoto.
+3. Se l'upgrade isolato fallisce, interrompi i client di prova e ripristina il backup completo nel database di prova. Evita rollback SQL parziali con operazioni offline pendenti.
+
+### Checklist unica di validazione Preview 0.2.0
+
+1. Dopo un deployment Preview **separatamente autorizzato**, verifica **Informazioni sull’app → Versione 0.2.0** su desktop e Android reale. Aggiorna la PWA con bozza e operazione Retro offline pendente; controlla che restino e si sincronizzino una sola volta dopo la riconnessione, senza cancellare i dati del sito.
+2. Verifica uno Sprint Closed legacy con Review preesistente: Retro facoltativa; senza Review: “Retrospective non disponibile”. Finalizza una nuova Review, apri Planning in bozza e prova l'attivazione: deve richiedere la Retro. Controlla che Sprint Active o Draft non offrano una Retro e che la Review chiusa non si riapra.
+3. Nella Retro confronta Goal, capacità iniziale/residua, SP iniziali/finali/Done, tempo, attività e ripianificazioni con gli snapshot Review/Planning. Prova Sprint vuoto o senza piano. Rispondi alle tre domande, torna indietro e modifica una risposta; esci, riapri e abbandona una bozza. Annulla la conferma finale e verifica che nessun Task o stato sia cambiato.
+4. Crea un Task di miglioramento con campi obbligatori, priorità e stima manuali; prova campi vuoti e scelta motivata senza Task. Finalizza, verifica una sola attività To Do con label e origine, candidata ma non preselezionata nel Planning. Nel ciclo seguente valuta l'azione come efficace, parziale, inefficace o non ancora valutabile; prova mantenimento, chiusura e sostituzione. Verifica che il Task precedente e lo storico restino immutati e che al massimo un'azione sia corrente.
+5. Da due dispositivi modifica Review, azione precedente o Task mentre la bozza è aperta; prova doppia finalizzazione, risposta persa, retry, attivazione concorrente e operazioni offline in conflitto. Devono comparire conflitti espliciti, nessuna duplicazione di Task o falsa conferma remota. Verifica WIP 1, timer, DoR, Review e Planning della baseline. Prova RLS/PostgREST con proprietario autorizzato, secondo proprietario, utente fuori allowlist e anon, inclusi tentativi diretti di scrittura e di attivazione legacy.
+6. Se l'uso AI reale in Preview è **autorizzato separatamente**, prova proposta, modifica/rifiuto, budget esaurito e fallback manuale/offline. Questa PR non esegue chiamate AI a pagamento.
+
+Android fisico, due dispositivi reali, PostgREST ospitato, aggiornamento effettivo del Service Worker, backup/ripristino Preview ed eventuale AI reale restano verifiche manuali prima dell'approvazione del Product Owner.
+
+Verifiche locali della candidata 0.2.0: `npm run lint` e `npm run typecheck` superati; **112/112 unit test**; `npm run test:db` superato su PostgreSQL 16 isolato con migrazione `00016` fresh e upgrade da `00015`, RLS/RPC, concorrenza, idempotenza, rollback e backup/ripristino; **76/76 E2E** con Chromium e API simulate, senza retry nella corsa finale; build PWA e Pages Functions superate. Nessuna migrazione remota né chiamata AI a pagamento eseguita.

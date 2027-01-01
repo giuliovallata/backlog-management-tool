@@ -300,4 +300,35 @@ unlink "$backup_file"
 restored="$(docker exec "$container" psql -U postgres -d increment11restore -At -c \
   "select (select count(*) from public.sprint_plans),(select count(*) from public.sprint_replans),(select count(*) from public.sprints where lifecycle_state='active' and owner_id='00000000-0000-0000-0000-000000000261');")"
 if [ "$restored" != '2|2|1' ]; then echo "Backup/ripristino Planning invalido: $restored" >&2; exit 1; fi
+apply_sql_file increment02test supabase/migrations/20260101000016_sprint_retrospective.sql
+apply_sql_file increment02legacy supabase/migrations/20260101000016_sprint_retrospective.sql
+apply_sql_file increment02test supabase/tests/increment_12.sql
+apply_sql_file increment02test supabase/tests/increment_12_concurrency_fixture.sql
+run_retro_finalization() {
+  local operation_id="$1"
+  docker exec "$container" psql -U postgres -d increment02test -v ON_ERROR_STOP=1 -At -c \
+    "set role authenticated; select set_config('request.jwt.claim.sub','00000000-0000-0000-0000-000000000272',false); select public.apply_offline_operation('$operation_id','retro_finalize',jsonb_build_object('sprint_id','20000000-0000-0000-0000-000000000272','content',p.content),jsonb_build_object('revision',1,'baseline',p.content->'baseline')) from public.retro_test_payload p;"
+}
+run_retro_finalization '40000000-0000-0000-0000-000000000276' > "$output_a" &
+first_pid=$!
+run_retro_finalization '40000000-0000-0000-0000-000000000277' > "$output_b" &
+second_pid=$!
+wait "$first_pid"
+wait "$second_pid"
+if ! (grep -q 'applied' "$output_a" && grep -q 'retro_draft_changed' "$output_b") &&
+   ! (grep -q 'applied' "$output_b" && grep -q 'retro_draft_changed' "$output_a"); then
+  echo 'Concorrenza Retro non risolta atomicamente' >&2; exit 1
+fi
+counts="$(docker exec "$container" psql -U postgres -d increment02test -At -c \
+  "select (select count(*) from public.sprint_retrospectives where owner_id='00000000-0000-0000-0000-000000000272'),(select count(*) from public.sync_receipts where operation_id in ('40000000-0000-0000-0000-000000000276','40000000-0000-0000-0000-000000000277'));")"
+if [ "$counts" != '1|1' ]; then echo "Concorrenza Retro invalida: $counts" >&2; exit 1; fi
+backup_file="$(mktemp)"
+docker exec "$container" pg_dump -U postgres -d increment02test > "$backup_file"
+docker exec "$container" createdb -U postgres increment12restore
+docker exec -i "$container" psql -U postgres -d increment12restore -v ON_ERROR_STOP=1 -f - < "$backup_file" >/dev/null
+unlink "$backup_file"
+restored="$(docker exec "$container" psql -U postgres -d increment12restore -At -c \
+  "select (select count(*) from public.sprint_retrospectives where owner_id in ('00000000-0000-0000-0000-000000000271','00000000-0000-0000-0000-000000000272')),(select count(*) from public.retro_improvements where owner_id='00000000-0000-0000-0000-000000000271');")"
+if [ "$restored" != '2|1' ]; then echo "Backup/ripristino Retro invalido: $restored" >&2; exit 1; fi
+apply_sql_file increment02test supabase/tests/increment_12_lifecycle.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

@@ -4,13 +4,15 @@ import { emptyStrategy, validateNode, type StrategicNode, type StrategySnapshot 
 import { readyIssue } from '../readiness'
 import { reviewBaseline, reviewIssue, reviewMetrics, reviewStrategy, type FinalReview, type ReviewCandidate, type ReviewContent, type ReviewDraft, type ReviewAdaptation } from '../review'
 import { initialPlanSnapshot, planningBaseline, planningIssue, samePlanningContent, type InitialPlan, type PlanningContent, type PlanningDraft, type SprintReplan } from '../sprintPlanning'
+import { currentImprovement,retroBaseline,retroEvidence,retroIssue,retroPending,sameRetroContent,type RetroContent,type RetroDraft,type FinalRetro,type RetroImprovement } from '../retrospective'
 
 export type Snapshot = {
   activities: Activity[]; sprints: Sprint[]; links: SprintActivity[]; sessions: TimeSession[]; strategy?: StrategySnapshot;
   reviewDrafts?: ReviewDraft[]; reviews?: FinalReview[]; reviewCandidates?: ReviewCandidate[]
   planningDrafts?: PlanningDraft[]; initialPlans?: InitialPlan[]; replans?: SprintReplan[]
+  retroDrafts?: RetroDraft[]; retrospectives?: FinalRetro[]; retroImprovements?: RetroImprovement[]
 }
-export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy(), reviewDrafts: [], reviews: [], reviewCandidates: [], planningDrafts: [], initialPlans: [], replans: [] })
+export const emptySnapshot = (): Snapshot => ({ activities: [], sprints: [], links: [], sessions: [], strategy: emptyStrategy(), reviewDrafts: [], reviews: [], reviewCandidates: [], planningDrafts: [], initialPlans: [], replans: [], retroDrafts: [], retrospectives: [], retroImprovements: [] })
 
 export type OperationKind =
   | 'activity_create' | 'activity_update' | 'activity_archive' | 'activity_reorder' | 'subtask_reorder'
@@ -21,6 +23,7 @@ export type OperationKind =
   | 'strategy_link_add' | 'strategy_link_remove'
   | 'review_save' | 'review_abandon' | 'review_finalize'
   | 'planning_save' | 'planning_abandon' | 'planning_activate' | 'planning_replan'
+  | 'retro_save' | 'retro_abandon' | 'retro_finalize'
 
 export type SyncOperation = {
   id: string; kind: OperationKind; data: Record<string, unknown>; expected: Record<string, unknown>
@@ -127,6 +130,9 @@ export function makeOperation(snapshot: Snapshot, kind: OperationKind, data: Rec
     expected.sprint_version = version(requireSprint(snapshot, String(data.sprint_id)))
     expected.activities = (data.changes as Array<{activity_id:string}>).map(item => ({id:item.activity_id,
       version:version(requireActivity(snapshot,item.activity_id))})).sort((a,b) => a.id.localeCompare(b.id))
+  } else if (kind === 'retro_save' || kind === 'retro_abandon' || kind === 'retro_finalize') {
+    expected.revision = snapshot.retroDrafts?.find(item => item.sprint_id===data.sprint_id)?.revision ?? 0
+    if(kind==='retro_finalize')expected.baseline=retroBaseline(snapshot,String(data.sprint_id))
   }
   return { id, kind, data, expected, createdAt: new Date().toISOString(), status: 'pending' }
 }
@@ -139,7 +145,39 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   const next = structuredClone(snapshot)
   const data = op.data
   const now = typeof data.at === 'string' ? data.at : op.createdAt
-  if (op.kind === 'planning_save') {
+  if (op.kind === 'retro_save') {
+    const sprint=requireSprint(next,String(data.sprint_id)),content=data.content as RetroContent
+    if(sprintState(sprint)!=='closed'||!next.reviews?.some(item=>item.sprint_id===sprint.id)||!content?.baseline)throw new Error('Bozza Retro non valida')
+    next.retroDrafts ??= []
+    const draft=next.retroDrafts.find(item=>item.sprint_id===sprint.id)
+    if(draft){draft.content=structuredClone(content);draft.revision++;draft.updated_at=now}
+    else next.retroDrafts.push({sprint_id:sprint.id,owner_id:sprint.owner_id,content:structuredClone(content),revision:1,updated_at:now})
+  } else if(op.kind==='retro_abandon') {
+    next.retroDrafts=(next.retroDrafts??[]).filter(item=>item.sprint_id!==data.sprint_id)
+  } else if(op.kind==='retro_finalize') {
+    const sprint=requireSprint(next,String(data.sprint_id)),content=data.content as RetroContent
+    const draft=next.retroDrafts?.find(item=>item.sprint_id===sprint.id)
+    if(!draft||!sameRetroContent(draft.content,content))throw new Error('Bozza Retro cambiata')
+    const issue=retroIssue(next,sprint,content);if(issue)throw new Error(issue)
+    const evidence=retroEvidence(next,sprint.id);if(!evidence)throw new Error('Review non disponibile')
+    const prior=currentImprovement(next),priorTask=next.activities.find(item=>item.id===prior?.id)
+    const previous=prior&&priorTask?{action:structuredClone(prior),task:structuredClone(priorTask)}:null
+    if(prior&&['close','replace'].includes(content.verification?.decision??'')){prior.cycle_state='closed';prior.ended_at=now;prior.version++}
+    const action=content.new_action,taskId=action?String(data.new_task_id):null
+    if(action&&taskId){
+      if(next.activities.some(item=>item.id===taskId))throw new Error('ID Task già in uso')
+      const priority=action.priority
+      const rank=Math.max(0,...next.activities.filter(item=>item.priority===priority).map(item=>item.rank))+1024
+      next.activities.push({id:taskId,owner_id:sprint.owner_id,title:action.title.trim(),description:`Problema: ${action.problem.trim()}\nRisultato atteso: ${action.expected_result.trim()}\nCriterio di verifica: ${action.criterion.trim()}`,
+        type:'task',parent_id:null,priority,rank,status:'todo',estimate_points:null,estimate_minutes:action.estimate_minutes,due_date:null,
+        archived_at:null,legacy_wip:false,created_at:now,updated_at:now,sync_version:1})
+      next.retroImprovements ??=[]
+      next.retroImprovements.push({id:taskId,owner_id:sprint.owner_id,source_sprint_id:sprint.id,problem:action.problem.trim(),action_title:action.title.trim(),expected_result:action.expected_result.trim(),verification_criterion:action.criterion.trim(),cycle_state:'current',version:1,created_at:now,ended_at:null})
+    }
+    next.retrospectives ??=[]
+    next.retrospectives.push({sprint_id:sprint.id,owner_id:sprint.owner_id,content:structuredClone(content),evidence,previous_action:previous,created_action_id:taskId,finalized_at:now})
+    next.retroDrafts=(next.retroDrafts??[]).filter(item=>item.sprint_id!==sprint.id)
+  } else if (op.kind === 'planning_save') {
     const content = data.content as PlanningContent
     if (!content?.baseline || !Array.isArray(content.selected_ids)) throw new Error('Bozza Planning non valida')
     const drafts = next.planningDrafts ??= []
@@ -150,6 +188,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
   } else if (op.kind === 'planning_activate') {
     const content=data.content as PlanningContent
     if (!next.planningDrafts?.[0] || !samePlanningContent(next.planningDrafts[0].content,content)) throw new Error('Bozza Planning cambiata')
+    if(retroPending(next))throw new Error('Completa la Sprint Retrospective prima di attivare il prossimo Sprint')
     const issue=planningIssue(next,content)
     if (issue) throw new Error(issue)
     const owner=next.planningDrafts[0].owner_id
@@ -252,7 +291,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     })) Object.assign(next, applyOperation(next, { ...op, id: adaptation.id, kind: 'activity_archive', data: { id: adaptation.activity_id, at: now } }))
     next.reviews ??= []
     next.reviews.push({ sprint_id: sprint.id, owner_id: sprint.owner_id, content: structuredClone(content), before_snapshot: before,
-      strategy_snapshot: { rows: strategy }, metrics, applied_adaptations: adaptations, finalized_at: now })
+      strategy_snapshot: { rows: strategy }, metrics, applied_adaptations: adaptations, finalized_at: now, retro_required:true })
     next.reviewDrafts = (next.reviewDrafts ?? []).filter(item => item.sprint_id !== sprint.id)
   } else if (op.kind.startsWith('strategy_')) {
     const strategy = next.strategy ?? emptyStrategy()
