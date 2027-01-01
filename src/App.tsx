@@ -116,6 +116,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
 
 export default function App() {
   const { request: requestTransitionConfirmation, dialog: transitionDialog } = useTransitionConfirmation()
+  const transitionPending=useRef(false)
   const [user, setUser] = useState<User | null>(null)
   const [checking, setChecking] = useState(configured)
   const [items, setItems] = useState<Activity[]>([])
@@ -239,6 +240,8 @@ export default function App() {
   }
   async function changeStatus(item: Activity, status: Status): Promise<boolean> {
     if (item.status === status) return true
+    if (transitionPending.current) return false
+    transitionPending.current=true
     setError('')
     try {
       let result = await transitionActivity(item.id, status)
@@ -250,6 +253,7 @@ export default function App() {
       if (result.changed) await refresh()
       return true
     } catch (cause) { setError(cause instanceof Error ? cause.message : 'Cambio stato non riuscito'); await refresh().catch(() => undefined); return false }
+    finally { transitionPending.current=false }
   }
   async function regularize() {
     const active = sprints.find(sprint => sprint.lifecycle_state === 'active' || !sprint.lifecycle_state && !sprint.closed_at)
@@ -309,9 +313,10 @@ export default function App() {
     const expanded = expandedStories.includes(item.id)
     const candidate = activeCandidates(offlineClient?.snapshot?.() ?? { activities:items, sprints, links, sessions }).find(row => row.activity_id === item.id)
     const sourceSprint = candidate ? sprints.find(sprint => sprint.id === candidate.sprint_id) : null
+    const retroImprovement=offlineClient?.snapshot?.()?.retroImprovements?.find(row=>row.id===item.id)
     return <article className="card" key={item.id}>
       <div className="card-row"><button type="button" className="card-open" aria-label={`Apri dettaglio ${item.title}`} onClick={() => setEditor(item)}>
-        <span className="badges"><span>{typeLabels[item.type]}</span>{item.type === 'story' && <span className={readyIssue(item) ? 'not-ready-badge' : 'ready-badge'}>{readyIssue(item) ? 'Da rifinire' : 'Ready'}</span>}{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}{candidate && <span className="carryover-badge">Candidato Planning · {sourceSprint?.goal || sourceSprint?.starts_on || 'Sprint precedente'}</span>}</span>
+        <span className="badges"><span>{typeLabels[item.type]}</span>{item.type === 'story' && <span className={readyIssue(item) ? 'not-ready-badge' : 'ready-badge'}>{readyIssue(item) ? 'Da rifinire' : 'Ready'}</span>}{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}{candidate && <span className="carryover-badge">Candidato Planning · {sourceSprint?.goal || sourceSprint?.starts_on || 'Sprint precedente'}</span>}{retroImprovement&&<span className="carryover-badge">Miglioramento Retro · Sprint {sprints.find(row=>row.id===retroImprovement.source_sprint_id)?.starts_on??retroImprovement.source_sprint_id}</span>}</span>
         <span className="card-title" role="heading" aria-level={3}>{item.title}</span><StrategicLabels activity={item} strategy={strategy}/>
         {item.description && <span className="description">{item.description}</span>}{item.due_date && <span className="card-due">Scadenza {item.due_date}</span>}
       </button><div className="card-actions">

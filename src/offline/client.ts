@@ -4,6 +4,7 @@ import type { Sprint, SprintActivity, TimeSession } from '../sprint'
 import type { StrategicChange, StrategicLink, StrategicNode, StrategicUpdate } from '../strategy'
 import type { FinalReview, ReviewCandidate, ReviewDraft } from '../review'
 import type { InitialPlan, PlanningDraft, SprintReplan } from '../sprintPlanning'
+import type { RetroDraft, FinalRetro, RetroImprovement } from '../retrospective'
 import { applyOperation, emptySnapshot, makeOperation, type OperationKind, type Snapshot, type SyncOperation } from './model'
 import { changeDocument, readDocument, workspaceScope, type OfflineDocument } from './storage'
 
@@ -14,7 +15,7 @@ export type SyncStatus = {
 }
 
 type Listener = () => void
-type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes' | 'sprint_review_drafts' | 'sprint_reviews' | 'review_candidates' | 'sprint_planning_drafts' | 'sprint_plans' | 'sprint_replans'
+type TableName = 'activities' | 'sprints' | 'sprint_activities' | 'time_sessions' | 'strategic_nodes' | 'strategic_links' | 'strategic_updates' | 'strategic_changes' | 'sprint_review_drafts' | 'sprint_reviews' | 'review_candidates' | 'sprint_planning_drafts' | 'sprint_plans' | 'sprint_replans' | 'sprint_retro_drafts' | 'sprint_retrospectives' | 'retro_improvements'
 export type TimeAllocation = 'remote' | 'local' | 'split_remote_first' | 'split_local_first'
 export type TimeChoice = { remote_session_id: string; allocation: TimeAllocation; cut_at: string | null }
 
@@ -35,6 +36,7 @@ function networkFailure(cause: unknown): boolean {
 }
 function touched(op: SyncOperation): string[] {
   const data = op.data
+  if (op.kind.startsWith('retro_')) return [`retro:${data.sprint_id}`, ...(op.kind==='retro_finalize' ? ['planning','sprint:active',...(data.new_task_id ? [`activity:${data.new_task_id}`] : [])] : [])]
   if (op.kind.startsWith('planning_')) return ['planning',...(op.kind==='planning_activate' ? ['sprint:active',`sprint:${data.new_sprint_id}`,'wip',...(data.content as {selected_ids?:string[]})?.selected_ids?.map(id => `activity:${id}`) ?? []] : []),
     ...(op.kind==='planning_replan' ? [`sprint:${data.sprint_id}`,...((data.changes as Array<{activity_id:string}> | undefined) ?? []).map(item => `activity:${item.activity_id}`)] : [])]
   if (op.kind.startsWith('review_')) return [`sprint:${data.sprint_id}`, `review:${data.sprint_id}`,
@@ -59,6 +61,10 @@ function touched(op: SyncOperation): string[] {
 
 function preserveLocalEntity(target: Snapshot, previous: Snapshot, op: SyncOperation): Snapshot {
   const data = op.data
+  if(op.kind.startsWith('retro_')) {
+    target.retroDrafts=previous.retroDrafts
+    if(op.kind==='retro_finalize'){target.retrospectives=previous.retrospectives;target.retroImprovements=previous.retroImprovements}
+  }
   if (op.kind.startsWith('planning_')) {
     if (op.kind==='planning_save' || op.kind==='planning_abandon') target.planningDrafts=previous.planningDrafts
     if (op.kind==='planning_replan') target.replans=previous.replans
@@ -177,7 +183,7 @@ export class OfflineClient {
     for (let offset = 0; ; offset += 1000) {
       let query = this.supabase.from(table).select('*')
       if (table === 'sprint_activities') query = query.order('sprint_id').order('activity_id')
-      else if (table === 'sprint_review_drafts' || table === 'sprint_reviews' || table==='sprint_plans') query = query.order('sprint_id')
+      else if (table === 'sprint_review_drafts' || table === 'sprint_reviews' || table==='sprint_plans' || table==='sprint_retro_drafts' || table==='sprint_retrospectives') query = query.order('sprint_id')
       else if (table === 'sprint_planning_drafts') query = query.order('owner_id')
       else if (table === 'sprint_replans') query = query.order('created_at').order('id')
       else if (table === 'review_candidates') query = query.order('activity_id').order('sprint_id')
@@ -189,15 +195,16 @@ export class OfflineClient {
     }
   }
   private async fetchRemote(): Promise<Snapshot> {
-    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges, reviewDrafts, reviews, reviewCandidates, planningDrafts, initialPlans, replans] = await Promise.all([
+    const [activities, sprints, links, sessions, nodes, strategicLinks, strategicUpdates, strategicChanges, reviewDrafts, reviews, reviewCandidates, planningDrafts, initialPlans, replans, retroDrafts, retrospectives, retroImprovements] = await Promise.all([
       this.rows<Activity>('activities'), this.rows<Sprint>('sprints'),
       this.rows<SprintActivity>('sprint_activities'), this.rows<TimeSession>('time_sessions'),
       this.rows<StrategicNode>('strategic_nodes'), this.rows<StrategicLink>('strategic_links'), this.rows<StrategicUpdate>('strategic_updates'),
       this.rows<StrategicChange>('strategic_changes'), this.rows<ReviewDraft>('sprint_review_drafts'),
       this.rows<FinalReview>('sprint_reviews'), this.rows<ReviewCandidate>('review_candidates'),
-      this.rows<PlanningDraft>('sprint_planning_drafts'),this.rows<InitialPlan>('sprint_plans'),this.rows<SprintReplan>('sprint_replans')
+      this.rows<PlanningDraft>('sprint_planning_drafts'),this.rows<InitialPlan>('sprint_plans'),this.rows<SprintReplan>('sprint_replans'),
+      this.rows<RetroDraft>('sprint_retro_drafts'),this.rows<FinalRetro>('sprint_retrospectives'),this.rows<RetroImprovement>('retro_improvements')
     ])
-    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges }, reviewDrafts, reviews, reviewCandidates,planningDrafts,initialPlans,replans }
+    return { activities, sprints, links, sessions, strategy: { nodes, strategicLinks, strategicUpdates, strategicChanges }, reviewDrafts, reviews, reviewCandidates,planningDrafts,initialPlans,replans,retroDrafts,retrospectives,retroImprovements }
   }
   private async authorized(): Promise<void> {
     const { data: userData, error: userError } = await this.supabase.auth.getUser()

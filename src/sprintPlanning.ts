@@ -3,6 +3,7 @@ import type { Snapshot } from './offline/model'
 import { readyIssue } from './readiness'
 import { entriesForSprint, sprintState, type Sprint } from './sprint'
 import { availableCurrentKrs } from './strategy'
+import { retroPending } from './retrospective'
 
 export type PlanningBaseline = {
   activities: { id: string; version: number }[]; sprints: { id: string; version: number; state: string }[];
@@ -65,6 +66,7 @@ export function planningSummary(snapshot: Snapshot, content: PlanningContent) {
     timeOverrun:taskMinutes>content.capacity_minutes, spOverrun:selectedSp>content.capacity_sp }
 }
 export function planningIssue(snapshot: Snapshot, content: PlanningContent): string | null {
+  if(retroPending(snapshot))return 'Completa la Sprint Retrospective prima di attivare il prossimo Sprint.'
   if (!/^\d{4}-\d{2}-\d{2}$/.test(content.starts_on) || !/^\d{4}-\d{2}-\d{2}$/.test(content.ends_on) ||
     Number.isNaN(Date.parse(content.starts_on)) || Number.isNaN(Date.parse(content.ends_on)) ||
     new Date(content.starts_on).toISOString().slice(0,10)!==content.starts_on ||

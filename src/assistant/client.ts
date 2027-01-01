@@ -4,7 +4,10 @@ import type { RefinementAdvice } from './refinement'
 import type { ReviewAdvice } from './review'
 import type { PlanningAdvice } from './planning'
 import type { PlanningContent } from '../sprintPlanning'
+import type { RetroContent } from '../retrospective'
+import type { RetroAdvice } from './retro'
 export type { PlanningAdvice } from './planning'
+export type { RetroAdvice } from './retro'
 
 async function token(): Promise<string> {
   if (!supabase) throw new Error('Accesso non disponibile')
@@ -52,6 +55,14 @@ export async function askPlanning(content:PlanningContent):Promise<PlanningAdvic
     body:JSON.stringify({goal:content.goal,capacity_minutes:content.capacity_minutes,capacity_sp:content.capacity_sp,
       selected_ids:content.selected_ids}),cache:'no-store'})
   return result<PlanningAdvice>(response)
+}
+export async function askRetro(sprintId:string,content:RetroContent):Promise<RetroAdvice> {
+  if(!navigator.onLine)throw new Error('Assistente Retro non disponibile offline')
+  await offlineClient?.sync()
+  if(offlineClient?.status().phase!=='online')throw new Error('Sincronizza prima di usare l’assistente Retro')
+  const response=await fetch('/api/retro',{method:'POST',headers:{authorization:`Bearer ${await token()}`,'content-type':'application/json'},
+    body:JSON.stringify({sprintId,answers:content.answers.map(item=>item.none?'Nessun elemento da segnalare':item.text),unrecorded:content.unrecorded}),cache:'no-store'})
+  return result<RetroAdvice>(response)
 }
 export async function transcribe(audio: Blob, signal?: AbortSignal): Promise<string> {
   if (!navigator.onLine) throw new Error('Trascrizione non disponibile offline')

@@ -11,17 +11,18 @@ import type { SyncStatus } from './offline/client'
 import { sprintState } from './sprint'
 import { krProgress, linkedKeyResults } from './strategy'
 import { askPlanning, type PlanningAdvice } from './assistant/client'
+import { retroPending } from './retrospective'
 
 const steps=['Capacità','Strategia','Goal','Selezione','Sostenibilità','Conferma']
-export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,report,openActivity,onExit }: {
+export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,report,openActivity,onExit,onOpenRetro }: {
   snapshot:Snapshot; status:SyncStatus; ownerId:string; refresh:()=>Promise<void>; report:(message:string)=>void;
-  openActivity:(activity:Activity)=>void; onExit:()=>void
+  openActivity:(activity:Activity)=>void; onExit:()=>void;onOpenRetro?:()=>void
 }) {
   const draft=snapshot.planningDrafts?.[0]
   const [content,setContent]=useState<PlanningContent>(() => structuredClone(draft?.content ?? newPlanning(snapshot)))
   const [step,setStep]=useState(0)
   const [search,setSearch]=useState('')
-  const [filter,setFilter]=useState<'all'|'story'|'task'>('all')
+  const [filter,setFilter]=useState<'all'|'story'|'task'|'retro'>('all')
   const [busy,setBusy]=useState(false)
   const [aiBusy,setAiBusy]=useState(false)
   const [advice,setAdvice]=useState<PlanningAdvice|null>(null)
@@ -42,7 +43,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
   useEffect(() => {
     const serialized=JSON.stringify(content)
     if (serialized===lastQueued.current || leave.current) return
-    const timer=window.setTimeout(() => { lastQueued.current=serialized
+    const timer=window.setTimeout(() => { if(leave.current)return; lastQueued.current=serialized
       void queueSave(content).then(refresh).catch(cause => { lastQueued.current=''; report(cause instanceof Error ? cause.message : 'Bozza Planning non salvata') })
     },350)
     return () => window.clearTimeout(timer)
@@ -63,7 +64,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
   const objectives=new Map(snapshot.strategy?.nodes.map(item => [item.id,item]) ?? [])
   const available=snapshot.activities.filter(item => !item.archived_at && item.status!=='done')
   const query=search.trim().toLocaleLowerCase('it-IT')
-  const top=sortActivities(available.filter(item => item.type!=='subtask' && (filter==='all' || item.type===filter)))
+  const top=sortActivities(available.filter(item => item.type!=='subtask' && (filter==='all' || item.type===filter || filter==='retro' && snapshot.retroImprovements?.some(row=>row.id===item.id))))
     .filter(item => !query || `${item.title} ${item.description}`.toLocaleLowerCase('it-IT').includes(query) ||
       orderedChildren(available,item.id).some(child => `${child.title} ${child.description}`.toLocaleLowerCase('it-IT').includes(query)))
   function patch(changes:Partial<PlanningContent>) { setContent(previous => ({...previous,...changes,
@@ -85,11 +86,13 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
     const reason=ready ?? (missing ? 'Inserisci manualmente la stima nella scheda.' : parentMissing ? 'Seleziona prima la Story padre.' : item.status==='in_progress' ? 'Ferma prima il timer.' : null)
     const sections=descriptionSections(item.description)
     const carry=candidates.find(candidate => candidate.activity_id===item.id)
+    const improvement=snapshot.retroImprovements?.find(row=>row.id===item.id)
     const kr=linkedKeyResults(item,snapshot.strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]})
     return <article className={`planning-item${child ? ' planning-child' : ''}`} key={item.id}>
       <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={Boolean(reason)} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>
       <p>{item.type==='story' ? 'User Story' : item.type==='task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · rank {item.rank} · {item.type==='story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes===null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}</p>
       {carry && <p className="warning">Candidato dalla Review dello Sprint {snapshot.sprints.find(sprint => sprint.id===carry.sprint_id)?.starts_on ?? carry.sprint_id}; non preselezionato.</p>}
+      {improvement&&<p className="warning">Miglioramento Retro · Sprint {snapshot.sprints.find(sprint=>sprint.id===improvement.source_sprint_id)?.starts_on??improvement.source_sprint_id} · {improvement.problem} · Risultato atteso: {improvement.expected_result} · Criterio: {improvement.verification_criterion}. Non preselezionato.</p>}
       {kr.length>0 && <p>KR: {kr.map(item => item.title).join(' · ')}</p>}
       {reason && <p className="warning">{reason} <button type="button" className="quiet" onClick={() => openActivity(item)}>Apri scheda / Refinement</button></p>}
       {(sections.summary || sections.criteria) && <details><summary>Descrizione e Acceptance Criteria</summary>{sections.summary && <p>{sections.summary}</p>}{sections.criteria && <p>{sections.criteria}</p>}</details>}
@@ -98,8 +101,8 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
     </article>
   }
   async function flush() { await saveTask.current; if (JSON.stringify(content)!==lastSaved.current) await queueSave(content) }
-  async function exit() { setBusy(true); leave.current=true; try { await flush(); await refresh(); onExit() }
-    catch(cause) { leave.current=false; report(cause instanceof Error ? cause.message : 'Bozza non salvata') } finally { setBusy(false) } }
+  async function exit():Promise<boolean> { setBusy(true); leave.current=true; try { await flush(); await refresh(); onExit(); return true }
+    catch(cause) { leave.current=false; report(cause instanceof Error ? cause.message : 'Bozza non salvata'); return false } finally { setBusy(false) } }
   async function abandon() { if (!window.confirm('Abbandonare la bozza Planning? Sprint, timer, KR e backlog restano invariati.')) return
     leave.current=true; setBusy(true); try { await saveTask.current; await abandonPlanning(); await refresh(); onExit() }
     catch(cause) { leave.current=false; report(cause instanceof Error ? cause.message : 'Abbandono non riuscito') } finally { setBusy(false) } }
@@ -122,6 +125,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
     <p role="status">{status.phase==='online' ? 'Bozza sincronizzabile tra dispositivi.' : 'Bozza locale o pendente: nessuna attivazione remota confermata.'}</p>
     {stale && <div role="alert" className="warning"><p>Attività, periodo, stime, Ready, strategia o Sprint sono cambiati. Rivedi il piano prima di confermare.</p>
       <button onClick={() => patch({baseline,forecast:null})}>Aggiorna dati e riconferma</button></div>}
+    {retroPending(snapshot)&&<div className="warning" role="alert"><p>Completa la Sprint Retrospective prima di attivare il prossimo Sprint. Puoi conservare questa bozza.</p>{onOpenRetro&&<button onClick={()=>void exit().then(saved=>{if(saved)onOpenRetro()})}>Apri Retrospective</button>}</div>}
     <nav className="review-steps" aria-label="Fasi del Planning">{steps.map((label,index) => <button type="button" key={label} className={index===step ? '' : 'secondary'} onClick={() => setStep(index)}>{index+1}. {label}</button>)}</nav>
     {step===0 && <section><h3>Periodo e capacità dichiarata</h3><div className="form-grid"><label>Inizio<input type="date" value={content.starts_on} onChange={event => patch({starts_on:event.target.value})}/></label>
       <label>Fine inclusa<input type="date" value={content.ends_on} onChange={event => patch({ends_on:event.target.value})}/></label></div>
@@ -140,7 +144,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
       <button onClick={() => setStep(2)}>Continua</button></section>}
     {step===2 && <section><h3>Sprint Goal</h3><label>Goal obbligatorio<textarea value={content.goal} onChange={event => patch({goal:event.target.value})}/></label><p>Definisci tu il risultato atteso. L’assistente può proporre testo, senza applicarlo.</p><button onClick={() => setStep(3)}>Continua</button></section>}
     {step===3 && <section><h3>Seleziona il lavoro</h3><p>Story e Subtask si scelgono singolarmente. Le Story Da rifinire restano visibili ma non selezionabili.</p>
-      <div className="form-grid"><label>Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)}/></label><label>Tipo<select value={filter} onChange={event => setFilter(event.target.value as typeof filter)}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task indipendenti</option></select></label></div>
+      <div className="form-grid"><label>Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)}/></label><label>Tipo<select value={filter} onChange={event => setFilter(event.target.value as typeof filter)}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task indipendenti</option><option value="retro">Miglioramento Retro</option></select></label></div>
       <div className="planning-list">{top.map(item => activityRow(item))}</div><p>Selezionate: {summary.selected.map(item => item.title).join(', ') || 'nessuna'}</p>
       <button onClick={() => setStep(4)}>Continua</button></section>}
     {step===4 && <section><h3>Sostenibilità e suggerimento consultivo</h3>
