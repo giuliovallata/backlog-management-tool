@@ -49,3 +49,9 @@ Come utente voglio che le attività assegnate allo Sprint attivo siano visibili 
 - AC1: rinominare la voce di navigazione Sprint in Sprint Backlog. Story e Task associati allo Sprint attivo scompaiono dalla lista Product Backlog, indipendentemente dallo stato; la stessa selezione vale per filtri, conteggi e consultazione delle priorità.
 - AC2: rimozione dallo Sprint e chiusura dello Sprint rimuovono l'esclusione, rispettando le regole esistenti di archivio e storico. Le bozze di Planning e le associazioni storiche non escludono le attività. La gerarchia dei Subtask resta nella scheda della Story; nessuna assegnazione automatica dei figli.
 - AC3: aggiornamento immediato anche offline, con la sincronizzazione già esistente; il riordino fra attività visibili conserva l'insieme completo richiesto dalla RPC. Nessuna cancellazione, migrazione o variazione alle regole DoR/WIP/timer/Review/Planning/Retro.
+
+## US15.9 — Kanban prioritaria (0.2.4)
+Come utente voglio vedere subito la Kanban dello Sprint attivo, senza dover scorrere i riepiloghi e gli strumenti di gestione.
+- AC1: Kanban subito dopo Goal e date compatti, prima degli altri pannelli, a tutta larghezza disponibile. Scorciatoie per Daily Focus, aggiunta attività e strumenti dello Sprint. L'avviso di capacità superata rimane visibile.
+- AC2: Daily Focus, capacità e avanzamento, ripianificazione, aggiunta dal Product Backlog e Sprint Draft sono espandibili e chiusi di default. Configura, Sprint Planning e Sprint Review si aprono esplicitamente dagli strumenti, senza rimuovere i dati; la navigazione torna alla Kanban con un'azione.
+- AC3: layout responsive e compatto su desktop e Android, toggle accessibili da tastiera, tema scuro, drag & drop e cambi di stato invariati, anche offline. Nessuna modifica al modello dati o migrazione. Storico e flusso di creazione del prossimo Sprint rimangono disponibili.
