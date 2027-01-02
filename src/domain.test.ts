@@ -60,4 +60,12 @@ describe('regole backlog', () => {
     expect(movedIds(items, items[0], -1)).toEqual(['a', 'b'])
     expect(movedIds(items, items[2], -1)).toBeNull()
   })
+  it('riordina le sole schede visibili restituendo tutti gli ID non archiviati richiesti dal server', () => {
+    const items = [{...story,id:'first',rank:1024}, {...story,id:'sprint',rank:2048}, {...story,id:'last',rank:3072}, {...story,id:'archived',rank:4096,archived_at:'2026-01-01'}]
+    const visible = new Set(['first','last'])
+    expect(movedIds(items,items[0],1,visible)).toEqual(['last','sprint','first'])
+    expect(movedIds(items,items[2],1,visible)).toBeNull()
+    expect(movedIds(items,items[1],1,visible)).toBeNull()
+  })
+
 })

@@ -473,7 +473,7 @@ test('Incremento 13: aggiungi KR dalla scheda Kanban anche offline',async({page,
   state.sprints.push({id:sprintId,owner_id:owner,starts_on:'2026-01-05',ends_on:'2026-01-11',goal:'Goal',capacity_minutes:480,capacity_sp:5,closed_at:null,closed_metrics:null,created_at:'',updated_at:'',sync_version:1,lifecycle_state:'active'})
   state.sprintLinks.push({sprint_id:sprintId,activity_id:story.id,owner_id:owner,added_at:'',closed_snapshot:null})
   await page.reload()
-  await page.getByRole('button',{name:'Sprint',exact:true}).click()
+  await page.getByRole('button',{name:'Sprint Backlog',exact:true}).click()
   await page.getByRole('button',{name:'Apri dettaglio Story strategica'}).click()
   const editor=page.getByRole('dialog',{name:'Modifica attività'})
   await expect(editor.getByText('Puoi collegare o scollegare Key Result anche durante lo Sprint attivo.')).toBeVisible()

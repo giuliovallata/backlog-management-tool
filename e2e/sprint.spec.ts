@@ -204,6 +204,10 @@ async function openBoard(page: Page, withSprint = true) {
       if (input.p_kind === 'sprint_add' && !state.links.some(link => link.sprint_id === input.p_data.sprint_id && link.activity_id === input.p_data.activity_id))
         state.links.push({ sprint_id: input.p_data.sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
       if (input.p_kind === 'sprint_remove') state.links = state.links.filter(link => !(link.sprint_id === input.p_data.sprint_id && link.activity_id === input.p_data.activity_id))
+      if (input.p_kind === 'activity_reorder') (input.p_data.ids as string[]).forEach((id, index) => {
+        const item = state.activities.find(activity => activity.id === id)
+        if (item) item.rank = (index + 1) * 1024
+      })
       if (input.p_kind === 'subtask_reorder') (input.p_data.ids as string[]).forEach((id, index) => {
         const child = state.activities.find(item => item.id === id)
         if (child) Object.assign(child, { subtask_rank: (index + 1) * 1024 })
@@ -236,7 +240,7 @@ async function openBoard(page: Page, withSprint = true) {
   await page.getByLabel('Email').fill('owner@example.test')
   await page.getByLabel('Password').fill('test-password')
   await page.getByRole('button', { name: 'Accedi' }).click()
-  await expect(page.getByRole('heading', { name: withSprint ? 'Obiettivo settimanale' : 'Sprint', exact: true })).toBeVisible()
+  await expect(page.getByRole('heading', { name: withSprint ? 'Obiettivo settimanale' : 'Sprint Backlog', exact: true })).toBeVisible()
   return state
 }
 
@@ -268,6 +272,8 @@ test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async (
   await expect(page.getByRole('button', { name: 'Apri dettaglio Story pianificata' })).toBeVisible()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await expect(page.getByRole('heading', { name: 'Le tue attività' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Apri dettaglio Story pianificata' })).toHaveCount(0)
+  await expect(page.getByText('Il Product Backlog è vuoto')).toBeVisible()
 })
 
 test('ENH-010 menu Stato nella scheda è utilizzabile da tastiera', async ({ page }) => {
@@ -424,6 +430,12 @@ test('ENH-012 label KR per ID, ereditate e aggiornate dopo sync offline', async 
   await expect(story.locator('.kr-label')).toContainText(['KR Consegne A','KR Consegne B','KR Qualità'])
   await expect(child.locator('.kr-label')).toHaveCount(3)
   await expect(unrelated.locator('.kr-labels')).toHaveCount(0)
+  page.once('dialog', dialog => dialog.accept())
+  await child.getByRole('button', { name: 'Rimuovi Subtask con Objective dallo Sprint' }).click()
+  await expect(child).toHaveCount(0)
+  page.once('dialog', dialog => dialog.accept())
+  await story.getByRole('button', { name: 'Rimuovi Story pianificata dallo Sprint' }).click()
+  await expect(story).toHaveCount(0)
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await expect(page.locator('.card').filter({ has: page.getByRole('button', { name: 'Apri dettaglio Story pianificata' }) }).first().locator('.kr-label')).toHaveCount(3)
   await page.getByRole('button', { name: 'Espandi Story pianificata' }).click()
@@ -896,11 +908,18 @@ test('ENH-009 scheda aggiunge e rimuove Task con conferma senza cambiare stato',
   await page.getByRole('button', { name: 'Aggiungi allo Sprint' }).click()
   await expect.poll(() => state.links.some(link => link.activity_id === 'card-task')).toBe(true)
   await expect(page.getByText('Attività presente nello Sprint attivo.')).toBeVisible()
+  await expect(page.locator('.card').filter({hasText: 'Task dalla scheda'})).toHaveCount(0)
+  await page.getByRole('button', {name:'Chiudi', exact:true}).click()
+  await page.getByRole('button', {name:'Sprint Backlog', exact:true}).click()
+  await page.getByRole('button', {name:'Apri dettaglio Task dalla scheda', exact:true}).click()
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Rimuovi dallo Sprint' }).click()
   await expect.poll(() => state.links.some(link => link.activity_id === 'card-task')).toBe(false)
   expect(state.activities.find(item => item.id === 'card-task')).toMatchObject({ status: 'todo', estimate_minutes: 50, priority: 'high' })
   expect(state.sessions).toHaveLength(0)
+  await page.getByRole('button', {name:'Chiudi', exact:true}).click()
+  await page.getByRole('button', {name:'Product Backlog'}).click()
+  await expect(page.getByRole('button', {name:'Apri dettaglio Task dalla scheda', exact:true})).toBeVisible()
 })
 
 test('ENH-008 selezione Story e Subtask offline resta in coda e converge senza duplicati', async ({ page, context }) => {
@@ -966,9 +985,11 @@ test('ENH-009 scheda offline accoda aggiunta/rimozione e protegge Subtask e In P
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Aggiungi allo Sprint' }).click()
   await expect(page.getByText('Attività presente nello Sprint attivo.')).toBeVisible()
+  await expect(page.locator('.card').filter({hasText:'Task scheda offline'})).toHaveCount(0)
   page.once('dialog', dialog => dialog.accept())
   await page.getByRole('button', { name: 'Rimuovi dallo Sprint' }).click()
   await expect(page.getByText('Attività fuori dallo Sprint attivo.')).toBeVisible()
+  await expect(page.locator('.card').filter({hasText:'Task scheda offline'})).toBeVisible()
   expect(state.links.some(link => link.activity_id === 'offline-card')).toBe(false)
   await context.setOffline(false)
   await expect(page.locator('.sync-indicator')).not.toContainText('in attesa')
@@ -979,7 +1000,7 @@ test('ENH-009 scheda offline accoda aggiunta/rimozione e protegge Subtask e In P
 
 test('filtro e gerarchia Subtask restano utilizzabili su viewport Android', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
-  const state = await openBoard(page)
+  const state = await openBoard(page, false)
   state.activities.push(Object.assign({ ...activity, id: 'child-a', title: 'Primo figlio', type: 'subtask', parent_id: 'a',
     priority: 'low', estimate_points: null, estimate_minutes: 30 }, { subtask_rank: 1024 }))
   state.activities.push(Object.assign({ ...activity, id: 'child-b', title: 'Secondo figlio', type: 'subtask', parent_id: 'a',
@@ -1027,7 +1048,7 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Story da 5 SP' })).toBeVisible()
   await expect.poll(() => state.savedPoints).toBe(5)
-  await page.getByRole('button', { name: 'Sprint', exact: true }).click()
+  await page.getByRole('button', { name: 'Sprint Backlog', exact: true }).click()
   const newStoryId = state.activities.find(item => item.title === 'Story da 5 SP')?.id
   await page.getByRole('button', { name: 'Espandi sezione' }).click()
   await page.getByLabel('Seleziona Story da 5 SP').check()
@@ -1066,7 +1087,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.2.2')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.3')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1083,8 +1104,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
 test('conflitto sullo stesso campo mostra tre valori e applica una scelta confermata', async ({ page }) => {
   const state = await openBoard(page)
   state.injectFieldConflict = true
-  await page.getByRole('button', { name: 'Product Backlog' }).click()
-  await page.locator('.card').filter({ hasText: 'Story pianificata' }).locator('.card-open, .kanban-open').first().click()
+  await page.getByRole('button', { name: 'Apri dettaglio Story pianificata', exact: true }).click()
   await page.getByLabel('Titolo *').fill('Titolo locale')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
@@ -1101,9 +1121,8 @@ test('conflitto sullo stesso campo mostra tre valori e applica una scelta confer
 test('due timer offline richiedono attribuzione del tempo e scelta del WIP', async ({ page }) => {
   const state = await openBoard(page)
   state.injectTimeConflict = true
-  await page.getByRole('button', { name: 'Product Backlog' }).click()
-  await page.locator('.card').filter({ hasText: 'Story pianificata' }).locator('.card-open, .kanban-open').first().click()
-  await page.getByLabel('Stato').selectOption('in_progress')
+  await page.getByRole('button', { name: 'Apri dettaglio Story pianificata', exact: true }).click()
+  await page.getByRole('dialog',{name:'Modifica attività'}).getByLabel('Stato').selectOption('in_progress')
   await page.getByRole('button', { name: 'Salva' }).click()
   await expect(page.getByRole('heading', { name: 'Conflitti da risolvere (1)' })).toBeVisible()
   await expect(page.getByLabel('Attribuzione tempo sovrapposto')).toBeVisible()
@@ -1121,9 +1140,8 @@ test('due timer offline richiedono attribuzione del tempo e scelta del WIP', asy
 test('tre sovrapposizioni richiedono tre scelte prima della riconciliazione', async ({ page, context }) => {
   const state = await openBoard(page)
   await context.setOffline(true)
-  await page.getByRole('button', { name: 'Product Backlog' }).click()
-  await page.locator('.card').filter({ hasText: 'Story pianificata' }).locator('.card-open, .kanban-open').first().click()
-  await page.getByLabel('Stato').selectOption('in_progress')
+  await page.getByRole('button', { name: 'Apri dettaglio Story pianificata', exact: true }).click()
+  await page.getByRole('dialog',{name:'Modifica attività'}).getByLabel('Stato').selectOption('in_progress')
   await page.getByRole('button', { name: 'Salva' }).click()
   const now = Date.now()
   state.sessions.push(
@@ -1565,4 +1583,44 @@ for (const withResidual of [false,true]) test(`ENH-13 Review prosegue in autonom
   await expect(review.getByRole('heading',{name:'Adattamenti Product Backlog'})).toBeVisible()
   expect(state.reviews).toHaveLength(0)
   expect(state.sprints[0].lifecycle_state).toBe('active')
+})
+
+test('US15.8 Product Backlog esclusivo: membership, bozza e ordine tra schede visibili', async ({page,context}) => {
+  const state=await openBoard(page)
+  state.activities[0].rank=2048
+  state.activities.push(
+    {...activity,id:'first',title:'Task libero primo',type:'task',estimate_points:null,estimate_minutes:30,rank:1024},
+    {...activity,id:'last',title:'Task libero ultimo',type:'task',estimate_points:null,estimate_minutes:45,rank:3072},
+    {...activity,id:'planned-task',title:'Task nello Sprint',type:'task',estimate_points:null,estimate_minutes:20,rank:4096},
+    {...activity,id:'draft-story',title:'Story in bozza',rank:5120},
+    {...activity,id:'unplanned-subtask',title:'Subtask della Story nello Sprint',type:'subtask',parent_id:'a',estimate_points:null,estimate_minutes:20,rank:6144})
+  state.sprints.push({...sprint,id:'draft',lifecycle_state:'draft',goal:'Bozza'})
+  state.links.push({...links[0],activity_id:'planned-task'},{...links[0],sprint_id:'draft',activity_id:'draft-story'})
+  await page.reload()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task nello Sprint',exact:true})).toBeVisible()
+  await page.getByRole('button',{name:'Product Backlog'}).click()
+  await expect(page.locator('.card')).toHaveCount(3)
+  await expect(page.getByRole('button',{name:'Apri dettaglio Story in bozza'})).toBeVisible()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Story pianificata'})).toHaveCount(0)
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task nello Sprint'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Sposta giù Task libero primo'}).click()
+  await expect.poll(()=>state.activities.find(a=>a.id==='first')?.rank).toBe(3072)
+  expect(state.activities.find(a=>a.id==='a')?.rank).toBe(2048)
+  await page.getByRole('button',{name:'Sprint Backlog',exact:true}).click()
+  await page.getByRole('button',{name:'Apri dettaglio Story pianificata',exact:true}).click()
+  await expect(page.getByRole('dialog',{name:'Modifica attività'})).toContainText('Subtask della Story nello Sprint')
+  await page.getByRole('button',{name:'Chiudi',exact:true}).click()
+  await page.evaluate(()=>navigator.serviceWorker.ready)
+  await context.setOffline(true)
+  page.once('dialog',dialog=>dialog.accept())
+  await page.getByRole('button',{name:'Rimuovi Task nello Sprint dallo Sprint'}).click()
+  await page.getByRole('button',{name:'Product Backlog'}).click()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task nello Sprint'})).toBeVisible()
+  await page.reload()
+  await page.getByRole('button',{name:'Product Backlog'}).click()
+  await expect(page.getByRole('button',{name:'Apri dettaglio Task nello Sprint'})).toBeVisible()
+  expect(state.links.some(l=>l.activity_id==='planned-task')).toBe(true)
+  await context.setOffline(false)
+  await expect.poll(()=>state.links.some(l=>l.activity_id==='planned-task')).toBe(false)
+  expect(state.activities.some(a=>a.id==='planned-task'&&!a.archived_at)).toBe(true)
 })

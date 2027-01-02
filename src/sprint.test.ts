@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
+import { entriesForSprint, formatDuration, productBacklogActivities, sessionSeconds, sprintMetrics, storySeconds, type Sprint, type SprintActivity, type TimeSession } from './sprint'
 import type { Activity } from './domain'
 
 const sprint: Sprint = { id: 's', owner_id: 'u', starts_on: '2026-01-05', ends_on: '2026-01-11', goal: null, capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '' }
@@ -31,5 +31,24 @@ describe('metriche Sprint e sessioni', () => {
     const changed = [{ ...story, title: 'Nuovo titolo', status: 'todo' as const }, child, task]
     expect(entriesForSprint(closed, snapshots, changed)[0].title).toBe('Story')
     expect(sprintMetrics(closed, entriesForSprint(closed, snapshots, changed), [], Date.now()).completed_sp).toBe(3)
+  })
+})
+
+describe('separazione Product Backlog e Sprint Backlog', () => {
+  it('esclude solo la membership attiva e mantiene la gerarchia senza modificare i dati', () => {
+    const freeTask = {...task, id:'free'}
+    const all = [story, child, task, freeTask, {...task, id:'archived', archived_at:'2026-01-01'}]
+    const draft: Sprint = {...sprint, id:'draft', lifecycle_state:'draft'}
+    const assignment = [...links.filter(link=>link.activity_id !== 'child'), {...links[2], sprint_id:'draft', activity_id:'free'}]
+    expect(productBacklogActivities(all, [sprint,draft], assignment).map(item=>item.id)).toEqual(['free'])
+    expect(all).toHaveLength(5)
+    expect(assignment).toHaveLength(3)
+    expect(productBacklogActivities(all,[sprint,draft],assignment.filter(link=>link.activity_id!=='story')).map(item=>item.id)).toEqual(['story','child','free'])
+  })
+  it('distingue uno Sprint chiuso da uno attivo: i residui tornano nel backlog', () => {
+    const closed: Sprint = {...sprint, lifecycle_state:'closed', closed_at:'2026-01-12'}
+    const next: Sprint = {...sprint,id:'next',lifecycle_state:'active'}
+    expect(productBacklogActivities(activities,[closed,next],[...links,{...links[0],sprint_id:'next'}]).map(item=>item.id)).toEqual(['task'])
+    expect(productBacklogActivities(activities,[closed],links)).toEqual(activities)
   })
 })
