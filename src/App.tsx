@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import type { User } from '@supabase/supabase-js'
-import { addSprintActivity, configured, deleteActivity, includeInProgress, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, removeSprintActivity, reorderActivities, reorderSubtasks, saveActivity, supabase, transitionActivity } from './api'
+import { addSprintActivity, configured, createActivityWithKrs, deleteActivity, includeInProgress, listActivities, listSessions, listSprintActivities, listSprints, listStrategy, offlineClient, regularizeLegacyWip, removeSprintActivity, reorderActivities, reorderSubtasks, saveActivity, supabase, transitionActivity } from './api'
 import type { SyncStatus } from './offline/client'
 import { formatEstimateMinutes, formatStoryPoints, movedChildIds, movedIds, orderedChildren, parseHoursMinutes, parseStoryPoints, priorities, priorityLabels, sortActivities, statusLabels, typeLabels, validateActivity, type Activity, type ActivityInput, type ActivityType, type Priority, type Status } from './domain'
 import SprintPanel from './SprintPanel'
 import ConflictPanel from './ConflictPanel'
 import AssistantPanel from './assistant/AssistantPanel'
 import StrategicPanel from './StrategicPanel'
-import ActivityStrategyLinks from './ActivityStrategyLinks'
+import ActivityStrategyLinks, { NewActivityKrPicker } from './ActivityStrategyLinks'
 import { emptyStrategy, type StrategySnapshot } from './strategy'
 import { manualPlanningIssue, planningImpact } from './planning'
 import { activatePwaUpdate, pwaUpdateAvailable } from './pwaUpdate'
@@ -31,6 +31,8 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
   const description = useActivityDescription(form.description,form.type)
   const [creatingSubtask, setCreatingSubtask] = useState(false)
+  const [newKrIds,setNewKrIds]=useState<Set<string>>(new Set())
+  const [krChanges,setKrChanges]=useState<Map<string,boolean>>(new Map())
   const [estimateHours, setEstimateHours] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(Math.floor(activity.estimate_minutes / 60)))
   const [estimateMinutePart, setEstimateMinutePart] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(activity.estimate_minutes % 60))
   const [hoursDirty, setHoursDirty] = useState(false)
@@ -66,6 +68,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
   function patch(changes: Partial<ActivityInput>) { setForm(previous => ({ ...previous, ...changes })) }
   async function submit(event: FormEvent) {
     event.preventDefault()
+    if(busy)return
     const parsedHours = form.type === 'story'
       ? { minutes: null, error: null }
       : activity && !hoursDirty && form.type === activity.type
@@ -84,7 +87,11 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
     setBusy(true); setError('')
     try {
       if (activity && input.status !== activity.status && !await onStatusChange(activity, input.status)) return
-      await saveActivity(input, ownerId, activity?.id); await onSaved(); onClose()
+      if (!activity && newKrIds.size) await createActivityWithKrs(input,ownerId,[...newKrIds])
+      else if(krChanges.size)await saveActivity(input,ownerId,activity?.id,krChanges)
+      else await saveActivity(input,ownerId,activity?.id)
+      // The write is durable locally. Do not retry creation if only a refresh fails.
+      try { await onSaved() } finally { onClose() }
     }
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Salvataggio non riuscito') }
     finally { setBusy(false) }
@@ -95,17 +102,20 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
       <SubtaskCreator parent={activity} ownerId={ownerId} stories={stories} refresh={onSaved} onClose={()=>setCreatingSubtask(false)}/>
     </section>
   </div>
-  return <div className="overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
+  return <div className="overlay" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
     <section className="sheet" role="dialog" aria-modal="true" aria-label={activity ? 'Modifica attività' : 'Nuova attività'}>
-      <header className="sheet-header"><h2>{activity ? 'Modifica attività' : 'Nuova attività'}</h2><button className="quiet" type="button" onClick={onClose} aria-label="Chiudi">✕</button></header>
+      <header className="sheet-header"><h2>{activity ? 'Modifica attività' : 'Nuova attività'}</h2><button className="quiet" type="button" disabled={busy} onClick={onClose} aria-label="Chiudi">✕</button></header>
       <form onSubmit={submit} className="form">
         <label>Titolo *<input autoFocus maxLength={200} required value={form.title} onChange={event => patch({ title: event.target.value })}/></label>
-        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; description.changeType(type); patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setEstimateHours(''); setEstimateMinutePart(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
+        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; description.changeType(type); if(type==='subtask'){setNewKrIds(new Set());setKrChanges(new Map())} patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setEstimateHours(''); setEstimateMinutePart(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
           {Object.entries(typeLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label>
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
+        {!activity && form.type!=='subtask' && <NewActivityKrPicker strategy={strategy} ownerId={ownerId} selected={newKrIds} onChange={setNewKrIds} busy={busy}/>}
+        {form.type==='subtask' && activity?.type!=='subtask' && <p>I Subtask ereditano i Key Result della Story selezionata.</p>}
+        {activity && (form.type!=='subtask' || activity.type==='subtask') && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved} inActiveSprint={included} changes={krChanges} setChanges={setKrChanges} formBusy={busy} onBusyChange={setBusy}/>}
         <ActivityDescriptionFields type={form.type} value={description}/>
         {activity && activity.type === 'story' && form.type === 'story' && !activity.archived_at && <section className="editor-subtasks"><h3>Subtask ({orderedChildren(allActivities,activity.id).length})</h3><button type="button" className="secondary" disabled={busy} onClick={()=>setCreatingSubtask(true)}>+ Aggiungi Subtask</button>{orderedChildren(allActivities,activity.id).map(child=><p key={child.id}>{child.title} · {statusLabels[child.status]}{child.estimate_minutes !== null && ` · ${formatEstimateMinutes(child.estimate_minutes)}`}</p>)}</section>}
-        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved} inActiveSprint={included}/>}
+
         <div className="form-grid"><label>Priorità<select value={form.priority} onChange={event => patch({ priority: event.target.value as Priority })}>{priorities.map(priority => <option value={priority} key={priority}>{priorityLabels[priority]}</option>)}</select></label>
         <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
@@ -121,7 +131,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
           {membershipMessage && <p role="status">{membershipMessage}</p>}
         </section>
         {error && <p role="alert" className="error">{error}</p>}
-        <div className="actions"><button type="button" className="secondary" onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
+        <div className="actions"><button type="button" className="secondary" disabled={busy} onClick={onClose}>Annulla</button><button disabled={busy}>{busy ? 'Salvataggio…' : 'Salva'}</button></div>
       </form>
       {activity && !activity.archived_at && <div className="editor-archive"><button type="button" className="secondary danger" disabled={busy} onClick={() => void archive()}>Archivia attività</button></div>}
     </section>

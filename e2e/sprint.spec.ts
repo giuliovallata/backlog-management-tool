@@ -254,6 +254,9 @@ async function dragCard(page: Page, title: string, status: 'todo' | 'in_progress
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
   await expect(target).toHaveClass(/kanban-column-over/)
   await page.mouse.up()
+  // dnd-kit suppresses document click events for 50 ms after release.
+  // Wait for that guard before simulating a separate confirmation click.
+  await page.waitForTimeout(100)
 }
 
 test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async ({ page }) => {
@@ -1063,7 +1066,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.2.1')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.2')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()

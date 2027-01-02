@@ -37,3 +37,9 @@ Come utente voglio creare Subtask direttamente dalla scheda della Story senza to
 
 ## Definition of Done
 Lint, typecheck, unit, SQL/RLS/RPC/concorrenza, E2E con API simulate, build PWA e Pages Functions. Aggiornare README e checklist. Nessuna nuova migrazione; nessuna chiamata AI a pagamento o modifica remota del database. Pubblicazione su increment-13 e PR Draft solo dopo verifiche; merge e produzione richiedono approvazione separata. Verifiche manuali Preview su desktop, Android reale, update PWA con coda pendente e due dispositivi.
+
+## US15.7 — Selettore Key Result sempre disponibile (feedback Preview, 0.2.2)
+Come utente voglio selezionare i KR di riferimento dalla scheda Task/User Story in qualsiasi momento, anche prima del primo salvataggio.
+- AC1: campo Key Results immediatamente dopo il tipo, selettore multiplo espandibile dei soli KR attivi del trimestre corrente; link già esistenti preselezionati, label visibili, rimozione deselezionando. Storico dei trimestri non modificato dalla selezione.
+- AC2: selezione facoltativa durante la creazione, confermata dal Salva dell'attività; prima del salvataggio annullamento senza effetti. Per attività esistenti, conferma dedicata o Salva della scheda applicano la selezione. Funziona in ogni stato operativo dal Backlog e dalla Kanban, anche offline, senza modifica a WIP, timer, Sprint. Subtask ereditano i link; attività archiviate rimangono in sola lettura per i link.
+- AC3: creazione e operazioni KR salvate in un'unica transazione IndexedDB. Il server usa le RPC esistenti nell'ordine della coda, con ricevute e conflitti (non una transazione remota unica). Nessuna nuova migrazione.

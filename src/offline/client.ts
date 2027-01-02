@@ -165,13 +165,22 @@ export class OfflineClient {
   }
 
   async enqueue(kind: OperationKind, data: Record<string, unknown>): Promise<void> {
+    return this.enqueueBatch([{kind,data}])
+  }
+
+  // Commit a related set of ordinary operations in one local IndexedDB transaction.
+  // The server still processes the existing versioned, idempotent RPCs in order.
+  async enqueueBatch(operations: {kind: OperationKind; data: Record<string, unknown>}[]): Promise<void> {
+    if (!operations.length) return
     const scope = this.scope, ownerId = this.ownerId
     if (!scope || !ownerId || !this.document?.initialized) throw new Error('Dati locali non inizializzati')
     const updated = await changeDocument(scope, ownerId, current => {
       if (!current.initialized) throw new Error('Dati locali non inizializzati')
-      const op = makeOperation(current.view, kind, data)
-      current.view = applyOperation(current.view, op)
-      current.operations.push(op)
+      for (const {kind,data} of operations) {
+        const op = makeOperation(current.view, kind, data)
+        current.view = applyOperation(current.view, op)
+        current.operations.push(op)
+      }
       return current
     })
     this.document = updated; this.notify()
