@@ -166,7 +166,7 @@ test('US11 associazione precedente resta nello Sprint con avviso se la Story per
   state.sprintLinks.push({ sprint_id: sprint.id, activity_id: story.id, owner_id: owner, added_at: '' })
   await page.reload()
   await page.getByRole('button', { name: 'Sprint Backlog', exact: true }).click()
-  await expect(page.locator('.kanban-card').filter({ hasText: 'Story da preparare' }))
+  await expect(page.locator('.sprint-story-card').filter({ hasText: 'Story da preparare' }))
     .toContainText('Story già nello Sprint, ora Da rifinire. Il collegamento resta valido.')
   expect(state.sprintLinks).toHaveLength(1)
 })

@@ -151,6 +151,7 @@ export default function App() {
   const [sessions, setSessions] = useState<TimeSession[]>([])
   const [strategy, setStrategy] = useState<StrategySnapshot>(emptyStrategy)
   const [view, setView] = useState<'product' | 'sprint' | 'strategy' | 'history'>('sprint')
+  const [strategyNodeId, setStrategyNodeId] = useState<string | null>(null)
   const [refinementOpen, setRefinementOpen] = useState(false)
   const [refinementDirty, setRefinementDirty] = useState(false)
   const [backlogFilter, setBacklogFilter] = useState<'all' | 'story' | 'task'>('all')
@@ -334,7 +335,7 @@ export default function App() {
   const topLevel = backlogRoots.filter(item => backlogFilter === 'all' || item.type === backlogFilter)
   function navigate(next: 'product' | 'sprint' | 'strategy' | 'history') {
     if (refinementOpen && refinementDirty && !window.confirm('La bozza di Refinement contiene modifiche non salvate. Uscire e scartarle?')) return
-    setRefinementOpen(false); setRefinementDirty(false); setView(next)
+    setRefinementOpen(false); setRefinementDirty(false); setStrategyNodeId(null); setView(next)
   }
   function backlogCard(item: Activity, index: number, siblings: Activity[]) {
     const children = item.type === 'story' ? orderedChildren(backlog, item.id) : []
@@ -366,7 +367,7 @@ export default function App() {
       <label>Filtro attività<select value={backlogFilter} onChange={event => setBacklogFilter(event.target.value as 'all' | 'story' | 'task')}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task</option></select></label>
       {topLevel.length === 0 && <div className="empty"><h2>{backlogRoots.length ? 'Nessuna attività per questo filtro' : 'Il Product Backlog è vuoto'}</h2><p>{backlogRoots.length ? <button className="quiet" onClick={() => setBacklogFilter('all')}>Mostra tutte</button> : visible.length ? 'Le attività pianificate sono nello Sprint Backlog.' : 'Crea una User Story o un Task per iniziare.'}</p>{!backlogRoots.length && visible.length > 0 && <button className="secondary" onClick={() => navigate('sprint')}>Vai allo Sprint Backlog</button>}</div>}
       {priorities.map(priority => { const group = topLevel.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => backlogCard(item, index, group))}</div></section> })}
-    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} strategy={strategy} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} syncStatus={syncStatus}/>}
+    </main> : view === 'strategy' ? <StrategicPanel initialNodeId={strategyNodeId} ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} strategy={strategy} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} openKeyResult={node => { setStrategyNodeId(node.id); setView('strategy') }} syncStatus={syncStatus}/>}
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking} requestTransitionConfirmation={requestTransitionConfirmation}/>
