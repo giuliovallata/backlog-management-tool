@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useState } from 'react'
 import { saveReplan } from './api'
 import { formatEstimateMinutes, priorityLabels, sortActivities, type Activity } from './domain'
@@ -68,13 +69,13 @@ export default function SprintReplanPanel({sprint,snapshot,status,refresh,report
       const active=item.status==='in_progress' || snapshot.sessions.some(session => session.activity_id===item.id && !session.ended_at)
       const childPresent=item.type==='story' && entries.some(child => child.parent_id===item.id && !removed.includes(child.id))
       return <label key={item.id}><input type="checkbox" checked={removed.includes(item.id)} disabled={active || childPresent || busy} onChange={() => toggle(item.id,'remove')}/>
-        {item.title} · {priorityLabels[item.priority]}{active ? ' · ferma prima il timer' : childPresent ? ' · rimuovi prima i Subtask' : ''}</label>
+        {item.title} · {priorityLabels[item.priority]}{active ? ' · ferma prima il timer' : childPresent ? ' · rimuovi prima i Subtask' : ''}<ActivityDueDate date={snapshot.activities.find(activity => activity.id === item.id)?.due_date}/></label>
     })}</fieldset>
     <details><summary>Aggiungi attività stimate e Ready (facoltativo)</summary>{available.map((item:Activity) => {
       const reason=item.type==='story' ? readyIssue(item) : item.estimate_minutes===null ? 'Stima mancante' : null
       const parentMissing=item.type==='subtask' && !planned.has(item.parent_id ?? '') && !added.includes(item.parent_id ?? '')
       return <label key={item.id}><input type="checkbox" checked={added.includes(item.id)} disabled={Boolean(reason || parentMissing) || busy} onChange={() => toggle(item.id,'add')}/>
-        {item.title} · {priorityLabels[item.priority]}{reason && ` · ${reason}`}{parentMissing && ' · seleziona la Story padre'}</label>
+        {item.title} · {priorityLabels[item.priority]}{reason && ` · ${reason}`}{parentMissing && ' · seleziona la Story padre'}<ActivityDueDate date={item.due_date}/></label>
     })}</details>
     <p>{selected.size} adattamenti scelti. Le attività rimosse rimangono nel Product Backlog e conservano sessioni e contenuti.</p>
     <button disabled={busy} onClick={() => void submit()}>Conferma ripianificazione</button>

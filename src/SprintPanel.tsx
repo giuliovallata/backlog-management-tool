@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { DndContext, MouseSensor, TouchSensor, pointerWithin, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent } from '@dnd-kit/core'
 import { createSprint, offlineClient, removeSprintActivity, updateSprint } from './api'
@@ -76,8 +77,8 @@ function KanbanColumn({ status, count, children }: { status: Status; count: numb
   </div>
 }
 
-function KanbanCard({ entry, activity, entries, sessions, activities, strategy, now, closed, busy, lastDragAt, openActivity, remove, changeStatus }: {
-  entry: SprintEntry; activity: Activity | undefined; entries: SprintEntry[]; sessions: TimeSession[]; activities: Activity[];
+function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, strategy, now, closed, busy, lastDragAt, openActivity, remove, changeStatus }: {
+  entry: SprintEntry; activity: Activity | undefined; dueDate: string | null | undefined; entries: SprintEntry[]; sessions: TimeSession[]; activities: Activity[];
   strategy: StrategySnapshot; now: number; closed: boolean; busy: boolean; lastDragAt: { current: number };
   openActivity: (activity: Activity) => void; remove: (entry: SprintEntry) => Promise<void>; changeStatus: (activity: Activity, status: Status) => Promise<boolean>
 }) {
@@ -90,6 +91,7 @@ function KanbanCard({ entry, activity, entries, sessions, activities, strategy, 
       onClick={event => { if (activity && (event.detail === 0 || Date.now() - lastDragAt.current > 400)) openActivity(activity) }}>
       <span className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span><span>{entry.type === 'story' ? entry.estimate_points === null ? 'SP mancanti' : `${entry.estimate_points} SP` : entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</span></span>
       <span className="kanban-title">{entry.title}</span>
+      <ActivityDueDate date={dueDate}/>
       {entry.parent_id && <span className="kanban-parent">↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</span>}
       {activity && <StrategicLabels activity={activity} strategy={strategy}/>}
       {activity?.type === 'story' && readyIssue(activity) && <span className="warning">Story già nello Sprint, ora Da rifinire. Il collegamento resta valido.</span>}
@@ -192,12 +194,13 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const reviewDraft = offlineClient?.snapshot?.()?.reviewDrafts?.find(item => item.sprint_id === sprint.id)
   const initialPlan=offlineClient?.snapshot?.()?.initialPlans?.find(item => item.sprint_id===sprint.id)
   const replans=offlineClient?.snapshot?.()?.replans?.filter(item => item.sprint_id===sprint.id) ?? []
+  const historicalActivities = new Map(((review?.before_snapshot.activities ?? []) as Activity[]).map(item => [item.id, item]))
   const board = <div className="sprint-board" ref={boardRef} tabIndex={-1} role="group" aria-label="Area operativa dello Sprint">
     {!sprint.closed_at && <p className="kanban-hint">Trascina una scheda in un’altra colonna. Su touch, tieni premuto prima di trascinare. Per la tastiera, usa Cambia stato nella scheda.</p>}
     <DndContext sensors={sensors} accessibility={accessibility} collisionDetection={pointerWithin} autoScroll={{ acceleration: 20, interval: 5, threshold: { x: 0.2, y: 0.3 } }} onDragStart={() => { lastDragAt.current = Date.now() }} onDragCancel={() => { lastDragAt.current = Date.now() }} onDragEnd={finishDrag}>
       <section className="kanban" aria-label="Kanban dello Sprint">{(['todo','in_progress','blocked','done'] as Status[]).map(status => <KanbanColumn status={status} count={entries.filter(entry => entry.status === status).length} key={status}>
         {entries.filter(entry => entry.status === status).sort((a,b) => priorities.indexOf(a.priority) - priorities.indexOf(b.priority) || a.rank-b.rank || a.id.localeCompare(b.id)).map(entry =>
-          <KanbanCard key={entry.id} entry={entry} activity={activities.find(item => item.id === entry.id)} entries={entries} sessions={shownSessions} activities={activities} strategy={strategy} now={now} closed={Boolean(sprint.closed_at)} busy={busy} lastDragAt={lastDragAt} openActivity={openActivity} remove={remove} changeStatus={changeStatus}/>)}
+          <KanbanCard key={entry.id} entry={entry} activity={activities.find(item => item.id === entry.id)} dueDate={sprint.closed_at ? historicalActivities.get(entry.id)?.due_date : activities.find(item => item.id === entry.id)?.due_date} entries={entries} sessions={shownSessions} activities={activities} strategy={strategy} now={now} closed={Boolean(sprint.closed_at)} busy={busy} lastDragAt={lastDragAt} openActivity={openActivity} remove={remove} changeStatus={changeStatus}/>)}
       </KanbanColumn>)}</section>
     </DndContext>
   </div>

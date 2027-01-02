@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useState } from 'react'
 import { addStrategicLink } from './api'
 import { formatEstimateMinutes, orderedChildren, priorityLabels, sortActivities, statusLabels, type Activity } from './domain'
@@ -30,6 +31,7 @@ export default function StrategyActivityPicker({ kr, activities, links, refresh 
         })}/><strong>{item.title}</strong></label>}
         <p>{item.type === 'story' ? 'User Story' : item.type === 'task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · {item.type === 'story' ? item.estimate_points === null ? 'SP mancanti' : `${item.estimate_points} SP` : item.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}
           {isChild && ` · Story ${activities.find(parent => parent.id === item.parent_id)?.title ?? ''}`}{active.has(item.id) && ' · Già collegata'}{isChild && ` · ${active.has(item.parent_id ?? '') || selected.has(item.parent_id ?? '') ? 'Eredita il link dalla Story' : 'Collegabile tramite la Story'}`}</p>
+        <ActivityDueDate date={item.due_date}/>
         {(sections.summary || sections.criteria) && <details><summary>Descrizione e Acceptance Criteria</summary>{sections.summary && <p>{sections.summary}</p>}{sections.criteria && <><h4>Acceptance Criteria</h4><p>{sections.criteria}</p></>}</details>}
       </div>
       {visibleChildren.length > 0 && <details className="strategy-activity-children" key={`${item.id}-${query}`} open={Boolean(query)}><summary>Subtask ({visibleChildren.length})</summary><div>{visibleChildren.map(child => row(child, true))}</div></details>}

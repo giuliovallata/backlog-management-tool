@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { includeInProgress, offlineClient, transitionActivity } from './api'
 import { focusFingerprint, parseFocusDuration, selectDailyFocus, type FocusProposal, type FocusResult } from './dailyFocus'
@@ -82,6 +83,7 @@ export default function DailyFocus({ snapshot, offline, refresh, request, reques
       <button>Proponi attività</button></form>
     {message && <p role="status">{message}</p>}
     {proposal && item && <article className="focus-proposal"><h3>{proposal.title}</h3><p>{proposal.type === 'story' ? 'User Story' : proposal.type === 'task' ? 'Task' : 'Subtask'} · {statusLabels[proposal.status]} · {priorityLabels[proposal.priority]} · {proposal.source}</p>
+      <ActivityDueDate date={item.due_date}/>
       <p>{proposal.durationMinutes === null ? 'Durata non certa' : `Durata residua o indicativa: ${proposal.durationMinutes} minuti`}</p><p>{proposal.reason}</p>
       <div className="actions"><button disabled={busy} onClick={() => void start()}>{proposal.status === 'in_progress' ? 'Prosegui attività' : 'Inizia attività'}</button>
         <button className="secondary" disabled={busy} onClick={() => { const next = new Set(excluded).add(proposal.activityId); setExcluded(next); showResult(selectDailyFocus(snapshot, slot ?? 0, indicativeById, next)) }}>Proponi alternativa</button>

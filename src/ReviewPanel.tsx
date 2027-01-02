@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { abandonReview, finalizeReview, saveReview } from './api'
 import { formatEstimateMinutes, formatHours, formatStoryPoints, parseEstimatedDuration, parseStoryPoints, priorities, priorityLabels,
@@ -226,7 +227,7 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
         <div>Capacità SP<strong>{metrics.capacity_sp}</strong></div><div>SP pianificati<strong>{metrics.planned_sp}</strong></div><div>SP completati<strong>{metrics.completed_sp}</strong></div>
         <div>Attività Done<strong>{metrics.completed_count}/{metrics.total_count}</strong></div></div>
       {(['story','task','subtask'] as const).map(type => <div key={type}><h4>{type === 'story' ? 'User Story' : type === 'task' ? 'Task' : 'Subtask'}</h4>
-        <ul>{entries.filter(item => item.type === type).map(item => <li key={item.id}>{item.title} · {statusLabels[item.status]} · {type === 'story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes === null ? 'Senza stima' : formatEstimateMinutes(item.estimate_minutes)}{item.parent_id && ` · Story ${entries.find(parent => parent.id === item.parent_id)?.title ?? 'non nello Sprint'}`}</li>)}</ul></div>)}
+        <ul>{entries.filter(item => item.type === type).map(item => <li key={item.id}>{item.title} · {statusLabels[item.status]} · {type === 'story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes === null ? 'Senza stima' : formatEstimateMinutes(item.estimate_minutes)}{item.parent_id && ` · Story ${entries.find(parent => parent.id === item.parent_id)?.title ?? 'non nello Sprint'}`}{snapshot.activities.find(activity => activity.id === item.id)?.due_date && <> · <ActivityDueDate date={snapshot.activities.find(activity => activity.id === item.id)?.due_date}/></>}</li>)}</ul></div>)}
       <button onClick={() => setStep(1)}>Continua</button></section>}
     {step === 1 && <section><h3>Valutazione manuale del Goal</h3><p>{sprint.goal || 'Nessun Goal definito'}</p>
       {sprint.goal?.trim() ? <><label>Esito scelto da te<select value={content.assessment ?? ''} onChange={event => patch({ assessment: event.target.value as ReviewContent['assessment'] })}>
@@ -241,6 +242,7 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
     {step === 3 && <section><h3>Attività incomplete ({incomplete.filter(item => content.decisions[item.id]?.confirmed).length}/{incomplete.length})</h3>
       {incomplete.length === 0 ? <p>Nessuna attività incompleta.</p> : incomplete.map((entry,index) => index === Math.min(itemIndex, incomplete.length - 1) ? <article className="review-item" key={entry.id}>
         <h4>{entry.title}</h4><p>{entry.type} · {statusLabels[entry.status]}{entry.parent_id && ` · Figlio di ${entries.find(item => item.id === entry.parent_id)?.title ?? 'Story'}`}</p>
+        <ActivityDueDate date={snapshot.activities.find(item => item.id === entry.id)?.due_date}/>
         <p>Decisione: {content.decisions[entry.id]?.confirmed ? content.decisions[entry.id].action : 'Da confermare'}</p>
         {content.decisions[entry.id]?.action === 'refine' && content.decisions[entry.id].confirmed && <p>Rifinitura proposta: {JSON.stringify(content.decisions[entry.id].fields)}</p>}
         {editor?.kind === 'update' && editor.activity?.id === entry.id ? <ActivityFields activity={editor.activity} activities={snapshot.activities}

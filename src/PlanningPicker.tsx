@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useState } from 'react'
 import { addSprintActivity, offlineClient } from './api'
 import { formatEstimateMinutes, orderedChildren, priorityLabels, sortActivities, statusLabels, type Activity } from './domain'
@@ -47,12 +48,13 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
         {available && <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={busy || Boolean(issue)} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>}
         {!available && <strong>{item.title}</strong>}
         <p>{item.type === 'story' ? 'User Story' : item.type === 'task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · {item.type === 'story' ? item.estimate_points === null ? 'SP mancanti' : `${item.estimate_points} SP` : item.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}{child ? ` · Story ${activities.find(parent => parent.id === item.parent_id)?.title ?? ''}` : ''}{already ? ' · Già nello Sprint' : ''}</p>
+        <ActivityDueDate date={item.due_date}/>
         {issue && available && <p className="warning">{issue} <button type="button" className="quiet" onClick={() => openActivity(item)}>Apri scheda</button></p>}
         {children.length > 0 && <button type="button" className="quiet" aria-label={`${showChildren ? 'Comprimi' : 'Espandi'} Subtask di ${item.title}`} aria-expanded={showChildren} disabled={Boolean(query)} onClick={() => setExpanded(previous => { const next = new Set(previous); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next })}>{showChildren ? '▾' : '▸'} {children.length} Subtask</button>}
         {(sections.summary || sections.criteria || item.type === 'story' && children.length > 0) && <details><summary>Dettagli {item.type === 'story' ? `· ${children.length} Subtask disponibili` : ''}</summary>
           {sections.summary && <p className="planning-description">{sections.summary}</p>}
           {sections.criteria && <><h4>Acceptance Criteria</h4><p className="planning-description">{sections.criteria}</p></>}
-          {item.type === 'story' && children.length > 0 && <ul>{children.map(entry => <li key={entry.id}>{entry.title} · {statusLabels[entry.status]} · {entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</li>)}</ul>}
+          {item.type === 'story' && children.length > 0 && <ul>{children.map(entry => <li key={entry.id}>{entry.title} · {statusLabels[entry.status]} · {entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}{entry.due_date && <> · <ActivityDueDate date={entry.due_date}/></>}</li>)}</ul>}
         </details>}
       </div>
       {children.length > 0 && showChildren && <div className="planning-children">{children.map(entry => row(entry, true))}</div>}

@@ -1,3 +1,4 @@
+import ActivityDueDate from './ActivityDueDate'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { abandonPlanning, activatePlanning, savePlanning } from './api'
 import { formatEstimateMinutes, orderedChildren, priorityLabels, sortActivities, statusLabels, type Activity } from './domain'
@@ -91,6 +92,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
     return <article className={`planning-item${child ? ' planning-child' : ''}`} key={item.id}>
       <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={Boolean(reason)} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>
       <p>{item.type==='story' ? 'User Story' : item.type==='task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · rank {item.rank} · {item.type==='story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes===null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}</p>
+      <ActivityDueDate date={item.due_date}/>
       {carry && <p className="warning">Candidato dalla Review dello Sprint {snapshot.sprints.find(sprint => sprint.id===carry.sprint_id)?.starts_on ?? carry.sprint_id}; non preselezionato.</p>}
       {improvement&&<p className="warning">Miglioramento Retro · Sprint {snapshot.sprints.find(sprint=>sprint.id===improvement.source_sprint_id)?.starts_on??improvement.source_sprint_id} · {improvement.problem} · Risultato atteso: {improvement.expected_result} · Criterio: {improvement.verification_criterion}. Non preselezionato.</p>}
       {kr.length>0 && <p>KR: {kr.map(item => item.title).join(' · ')}</p>}

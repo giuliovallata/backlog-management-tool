@@ -55,3 +55,9 @@ Come utente voglio vedere subito la Kanban dello Sprint attivo, senza dover scor
 - AC1: Kanban subito dopo Goal e date compatti, prima degli altri pannelli, a tutta larghezza disponibile. Scorciatoie per Daily Focus, aggiunta attività e strumenti dello Sprint. L'avviso di capacità superata rimane visibile.
 - AC2: Daily Focus, capacità e avanzamento, ripianificazione, aggiunta dal Product Backlog e Sprint Draft sono espandibili e chiusi di default. Configura, Sprint Planning e Sprint Review si aprono esplicitamente dagli strumenti, senza rimuovere i dati; la navigazione torna alla Kanban con un'azione.
 - AC3: layout responsive e compatto su desktop e Android, toggle accessibili da tastiera, tema scuro, drag & drop e cambi di stato invariati, anche offline. Nessuna modifica al modello dati o migrazione. Storico e flusso di creazione del prossimo Sprint rimangono disponibili.
+
+## US15.10 — Scadenza visibile sulle schede (0.2.5)
+Come utente voglio leggere la scadenza senza aprire ogni scheda, indipendentemente dal suo posizionamento.
+- AC1: User Story, Task e Subtask mostrano la propria scadenza, se presente, in formato GG/MM/AAAA nel Product Backlog e in tutte le colonne della Kanban dello Sprint attivo; stessa indicazione nelle schede di selezione, Refinement, Daily Focus e Review. Nessuna label vuota quando la scadenza non è impostata.
+- AC2: modifiche e rimozioni della scadenza si riflettono nei dati locali/online esistenti, senza mutare l'ordinamento o le regole operative; formato indipendente dal fuso orario, tema chiaro/scuro e layout mobile.
+- AC3: nello storico Sprint mostrare la scadenza conservata nel riepilogo immutabile della Review, se disponibile; non ricostruire scadenze storiche da dati correnti o inventarle per gli Sprint legacy. Nessuna migrazione.

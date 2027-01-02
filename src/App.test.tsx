@@ -191,4 +191,40 @@ describe('accesso e creazione', () => {
     expect(screen.getByText('Tempo diretto 1:00:00')).toBeInTheDocument()
     expect(screen.getByText('Sessioni precedenti (1)')).toBeInTheDocument()
   })
+  it('mostra le scadenze di Story, Task e Subtask nei due Backlog e aggiorna la scheda dopo la modifica', async () => {
+    const base = { owner_id: fakeUser.id, title: 'Story nello Sprint', description: 'Descrizione\nAcceptance Criteria:\n- Risultato', type: 'story', parent_id: null as string | null, priority: 'high', rank: 1024, status: 'todo', estimate_points: 3 as number | null, estimate_minutes: null as number | null, due_date: '2027-01-20' as string | null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '' }
+    const items = [{...base,id:'story'}, {...base,id:'progress',type:'task',title:'Task in corso',status:'in_progress',due_date:'2027-01-21',estimate_points:null,estimate_minutes:30},
+      {...base,id:'blocked',type:'task',title:'Task bloccato',status:'blocked',due_date:'2027-01-22',estimate_points:null,estimate_minutes:30},
+      {...base,id:'done',type:'task',title:'Task completato',status:'done',due_date:'2027-01-23',estimate_points:null,estimate_minutes:30},
+      {...base,id:'child',title:'Subtask nello Sprint',type:'subtask',parent_id:'story',due_date:'2027-01-24',estimate_points:null,estimate_minutes:30},
+      {...base,id:'free',title:'Story libera',due_date:'2027-02-01'},
+      {...base,id:'free-child',title:'Subtask libero',type:'subtask',parent_id:'free',due_date:'2027-02-02',estimate_points:null,estimate_minutes:30},
+      {...base,id:'none',title:'Task senza scadenza',type:'task',due_date:null,estimate_points:null,estimate_minutes:30}]
+    list.mockResolvedValue(items)
+    sprintList.mockResolvedValue([{ id:'s',owner_id:fakeUser.id,starts_on:'2027-01-01',ends_on:'2027-01-07',goal:'Goal',capacity_minutes:480,capacity_sp:5,closed_at:null,closed_metrics:null,created_at:'',updated_at:'' }])
+    linkList.mockResolvedValue(items.slice(0,5).map(item=>({sprint_id:'s',activity_id:item.id,owner_id:fakeUser.id,added_at:'',closed_snapshot:null})))
+    save.mockImplementation(async (fields, _owner, id) => {const target=items.find(item=>item.id===id); if(target)Object.assign(target,fields);list.mockResolvedValue(items.map(item=>({...item})))})
+    render(<App/>)
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'owner@example.test' } })
+    fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Accedi' }))
+    const card = (title: string) => screen.getByRole('button',{name:`Apri dettaglio ${title}`})
+    await screen.findByRole('button',{name:'Apri dettaglio Story nello Sprint'})
+    for (const [title,date] of [['Story nello Sprint','20/01/2027'],['Task in corso','21/01/2027'],['Task bloccato','22/01/2027'],['Task completato','23/01/2027'],['Subtask nello Sprint','24/01/2027']]) {
+      expect(within(card(title)).getByText(`Scadenza ${date}`)).toBeInTheDocument()
+    }
+    fireEvent.click(screen.getByRole('button',{name:'Product Backlog'}))
+    expect(within(card('Story libera')).getByText('Scadenza 01/02/2027')).toBeInTheDocument()
+    expect(within(card('Task senza scadenza')).queryByText(/Scadenza/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button',{name:'Espandi Story libera'}))
+    expect(within(card('Subtask libero')).getByText('Scadenza 02/02/2027')).toBeInTheDocument()
+    fireEvent.click(card('Story libera'))
+    fireEvent.change(screen.getByLabelText('Scadenza'),{target:{value:'2027-03-01'}})
+    fireEvent.click(screen.getByRole('button',{name:'Salva'}))
+    await waitFor(()=>expect(within(card('Story libera')).getByText('Scadenza 01/03/2027')).toBeInTheDocument())
+    fireEvent.click(card('Story libera'))
+    fireEvent.change(screen.getByLabelText('Scadenza'),{target:{value:''}})
+    fireEvent.click(screen.getByRole('button',{name:'Salva'}))
+    await waitFor(()=>expect(within(card('Story libera')).queryByText(/Scadenza/)).not.toBeInTheDocument())
+  })
 })

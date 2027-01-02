@@ -4,7 +4,7 @@ const userId = '00000000-0000-0000-0000-000000000041'
 const user = { id: userId, email: 'owner@example.test', aud: 'authenticated', role: 'authenticated', app_metadata: {}, user_metadata: {}, created_at: '2026-01-01T00:00:00Z' }
 const token = `${Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')}.${Buffer.from(JSON.stringify({ sub: userId, role: 'authenticated', exp: Math.floor(Date.now() / 1000) + 3600 })).toString('base64url')}.signature`
 const sprint = { id: 's', owner_id: userId, starts_on: '2026-01-05', ends_on: '2026-01-11', goal: 'Obiettivo settimanale', capacity_minutes: 480, capacity_sp: 5, closed_at: null, closed_metrics: null, created_at: '', updated_at: '', sync_version: 1, lifecycle_state: 'active' as 'active' | 'draft' | 'closed' }
-const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: 'Risultato chiaro\nAcceptance Criteria:\n- Risultato verificato', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1 }
+const activity = { id: 'a', owner_id: userId, title: 'Story pianificata', description: 'Risultato chiaro\nAcceptance Criteria:\n- Risultato verificato', type: 'story', parent_id: null, priority: 'highest', rank: 1024, status: 'todo', estimate_points: 3, estimate_minutes: null, due_date: null as string | null, archived_at: null, legacy_wip: false, created_at: '', updated_at: '', sync_version: 1 }
 const links = [{ sprint_id: 's', activity_id: 'a', owner_id: userId, added_at: '', closed_snapshot: null }]
 
 async function openBoard(page: Page, withSprint = true) {
@@ -1096,7 +1096,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.2.4')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.5')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1672,4 +1672,67 @@ for (const mobile of [false, true]) test(`US15.9 Kanban prima degli strumenti e 
   await expect(board.locator('.kanban-card').first()).toBeInViewport()
   expect(state.transitionRequests).toHaveLength(0)
   expect(state.links).toHaveLength(1)
+})
+
+for (const mobile of [false, true]) test(`US15.10 scadenze nelle schede (${mobile ? 'Android offline' : 'desktop'})`, async ({ page, context }) => {
+  await page.setViewportSize(mobile ? {width:390,height:844} : {width:1440,height:900})
+  const state = await openBoard(page)
+  Object.assign(state.activities[0], { due_date: '2027-01-20' })
+  for (const [id, status, date] of [['task-progress','in_progress','2027-01-21'],['task-blocked','blocked','2027-01-22'],['task-done','done','2027-01-23'],['subtask','todo','2027-01-24'],['no-date','todo',null]] as const) {
+    state.activities.push({...activity,id,title:id,type:id==='subtask'?'subtask':'task',parent_id:id==='subtask'?'a':null,status,estimate_points:null,estimate_minutes:30,due_date:date})
+    state.links.push({...links[0],activity_id:id})
+  }
+  state.activities.push({...activity,id:'backlog-story',title:'Story libera',due_date:'2027-02-01'},
+    {...activity,id:'backlog-task',title:'Task libero',type:'task',estimate_points:null,estimate_minutes:25,due_date:'2027-02-02'},
+    {...activity,id:'backlog-child',title:'Figlio libero',type:'subtask',parent_id:'backlog-story',estimate_points:null,estimate_minutes:25,due_date:'2027-02-03'})
+  await page.reload()
+  const card = (title:string) => page.getByRole('button',{name:`Apri dettaglio ${title}`,exact:true})
+  const board = page.getByRole('region',{name:'Kanban dello Sprint'})
+  for (const [title,date] of [['Story pianificata','20/01/2027'],['task-progress','21/01/2027'],['task-blocked','22/01/2027'],['task-done','23/01/2027'],['subtask','24/01/2027']]) {
+    await expect(board.getByRole('button',{name:`Apri dettaglio ${title}`,exact:true}).locator('time')).toHaveText(`Scadenza ${date}`)
+  }
+  await expect(card('no-date').locator('time')).toHaveCount(0)
+  await page.getByRole('button',{name:'Product Backlog',exact:true}).click()
+  await expect(card('Story libera').locator('time')).toHaveText('Scadenza 01/02/2027')
+  await expect(card('Task libero').locator('time')).toHaveText('Scadenza 02/02/2027')
+  await page.getByRole('button',{name:'Espandi Story libera'}).click()
+  await expect(card('Figlio libero').locator('time')).toHaveText('Scadenza 03/02/2027')
+  await page.getByRole('button',{name:'Sprint Backlog',exact:true}).click()
+  await page.getByRole('button',{name:'Aggiungi attività',exact:true}).click()
+  await expect(page.locator('.planning-item').filter({has:page.getByRole('checkbox',{name:'Seleziona Task libero',exact:true})}).locator('time')).toHaveText('Scadenza 02/02/2027')
+  if (mobile) {
+    await page.evaluate(()=>navigator.serviceWorker.ready)
+    await context.setOffline(true)
+  }
+  await card('Story pianificata').click()
+  const dialog=page.getByRole('dialog',{name:'Modifica attività'})
+  await dialog.getByLabel('Scadenza').fill('2027-02-28')
+  await dialog.getByRole('button',{name:'Salva',exact:true}).click()
+  await expect(card('Story pianificata').locator('time')).toHaveText('Scadenza 28/02/2027')
+  if (mobile) {
+    await page.reload()
+    await expect(card('Story pianificata').locator('time')).toHaveText('Scadenza 28/02/2027')
+    await context.setOffline(false)
+  }
+  await expect.poll(()=>state.activities[0].due_date).toBe('2027-02-28')
+  await card('Story pianificata').click()
+  await dialog.getByLabel('Scadenza').fill('')
+  await dialog.getByRole('button',{name:'Salva',exact:true}).click()
+  await expect(card('Story pianificata').locator('time')).toHaveCount(0)
+  await expect.poll(()=>state.activities[0].due_date).toBeNull()
+})
+
+test('US15.10 lo storico non sostituisce la scadenza congelata con quella corrente', async ({page}) => {
+  const state=await openBoard(page)
+  const frozen={...state.activities[0],due_date:'2027-01-05',status:'done'}
+  state.activities[0].due_date='2027-04-20'
+  Object.assign(state.sprints[0],{closed_at:'2027-01-12T12:00:00Z',lifecycle_state:'closed'})
+  Object.assign(state.links[0],{closed_snapshot:frozen})
+  state.reviews.push({sprint_id:'s',owner_id:userId,content:{assessment:'achieved',rationale:'',decisions:{},adaptations:[]},before_snapshot:{sprint:{...sprint},activities:[frozen]},strategy_snapshot:{rows:[]},metrics:{completed_count:1,total_count:1,completed_sp:3,planned_sp:3,actual_seconds:0},applied_adaptations:[],finalized_at:'2027-01-12T12:00:00Z'})
+  await page.reload()
+  await page.getByRole('button',{name:'Storico',exact:true}).click()
+  const card=page.getByRole('button',{name:'Apri dettaglio Story pianificata',exact:true})
+  await expect(card.locator('time')).toHaveText('Scadenza 05/01/2027')
+  await page.getByRole('button',{name:'Product Backlog',exact:true}).click()
+  await expect(card.locator('time')).toHaveText('Scadenza 20/04/2027')
 })
