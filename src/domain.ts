@@ -108,12 +108,15 @@ export function sortActivities(items: Activity[]): Activity[] {
   return [...items].sort((a, b) => priorities.indexOf(a.priority) - priorities.indexOf(b.priority) || a.rank - b.rank || a.id.localeCompare(b.id))
 }
 
-export function movedIds(items: Activity[], selected: Activity, direction: -1 | 1): string[] | null {
-  const ids = sortActivities(items.filter(a => a.type !== 'subtask' && a.priority === selected.priority)).map(a => a.id)
-  const index = ids.indexOf(selected.id)
+export function movedIds(items: Activity[], selected: Activity, direction: -1 | 1, visibleIds?: ReadonlySet<string>): string[] | null {
+  // RPC needs the entire non-archived priority group, including hidden Sprint members.
+  const ids = sortActivities(items.filter(a => !a.archived_at && a.type !== 'subtask' && a.priority === selected.priority)).map(a => a.id)
+  const visible = visibleIds ? ids.filter(id => visibleIds.has(id)) : ids
+  const index = visible.indexOf(selected.id)
   const target = index + direction
-  if (index < 0 || target < 0 || target >= ids.length) return null
-  ;[ids[index], ids[target]] = [ids[target], ids[index]]
+  if (index < 0 || target < 0 || target >= visible.length) return null
+  const first = ids.indexOf(visible[index]), second = ids.indexOf(visible[target])
+  ;[ids[first], ids[second]] = [ids[second], ids[first]]
   return ids
 }
 

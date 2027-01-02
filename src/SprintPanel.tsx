@@ -150,7 +150,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const capacityWarning = metrics && (metrics.planned_sp > metrics.capacity_sp || metrics.independent_task_estimate_minutes > metrics.capacity_minutes)
   async function remove(entry: SprintEntry) {
     if (entry.status === 'in_progress') { report('Cambia prima lo stato dell’attività In Progress per rimuoverla.'); return }
-    if (!active || !window.confirm(`Rimuovere “${entry.title}” dallo Sprint? L'attività resta nel Product Backlog.`)) return
+    if (!active || !window.confirm(`Rimuovere “${entry.title}” dallo Sprint? ${entry.type === 'subtask' ? 'Il Subtask resta nella Story e può essere ripianificato.' : 'L’attività torna nel Product Backlog.'}`)) return
     setBusy(true)
     try { await removeSprintActivity(active.id, entry.id); await refresh() }
     catch (cause) { report(cause instanceof Error ? cause.message : 'Rimozione non riuscita') }
@@ -172,7 +172,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
       onDragCancel: () => 'Trascinamento annullato.'
     }
   }
-  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh} requestTransitionConfirmation={requestTransitionConfirmation}/>
+  if (!sprint) return <main className="content"><h1>{view === 'history' ? 'Storico Sprint' : 'Sprint Backlog'}</h1>{view === 'history' ? <p>Nessuno Sprint concluso.</p> : <><DailyFocus snapshot={{ activities, sprints, links, sessions }} offline={syncStatus.phase !== 'online'} refresh={refresh} requestTransitionConfirmation={requestTransitionConfirmation}/>
     {retroTarget&&!retroOpen&&<button onClick={()=>setRetroOpen(true)}>{fullSnapshot.retroDrafts?.some(item=>item.sprint_id===retroTarget.id)?'Riprendi Sprint Retrospective':'Sprint Retrospective'} · {retroTarget.starts_on}</button>}
     {retroOpen&&retroTarget&&<RetroPanel sprint={retroTarget} snapshot={fullSnapshot} status={syncStatus} refresh={refresh} report={report} onExit={()=>setRetroOpen(false)}/>}
     {!planningOpen && <button onClick={() => setPlanningOpen(true)}>{offlineClient?.snapshot?.()?.planningDrafts?.length ? 'Riprendi Sprint Planning' : 'Sprint Planning'}</button>}
@@ -182,7 +182,7 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   const reviewDraft = offlineClient?.snapshot?.()?.reviewDrafts?.find(item => item.sprint_id === sprint.id)
   const initialPlan=offlineClient?.snapshot?.()?.initialPlans?.find(item => item.sprint_id===sprint.id)
   const replans=offlineClient?.snapshot?.()?.replans?.filter(item => item.sprint_id===sprint.id) ?? []
-  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT ATTIVO'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button className="secondary" onClick={() => setPlanningOpen(true)}>Sprint Planning</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
+  return <main className="content"><div className="heading"><div><p className="eyebrow">{sprint.closed_at ? 'SPRINT CONCLUSO' : 'SPRINT BACKLOG'}</p><h1>{sprint.goal || 'Sprint settimanale'}</h1><p>{sprint.starts_on} → {sprint.ends_on} · fine inclusa</p></div>{!sprint.closed_at && <div className="actions"><button className="secondary" onClick={() => setEditing(!editing)}>Configura</button><button className="secondary" onClick={() => setPlanningOpen(true)}>Sprint Planning</button><button disabled={reviewOpen} onClick={() => setReviewOpen(true)}>{reviewOpen ? 'Review aperta' : reviewDraft ? 'Riprendi Sprint Review' : 'Sprint Review'}</button></div>}</div>
     {planningOpen && !sprint.closed_at && <SprintPlanningPanel snapshot={fullSnapshot} ownerId={ownerId} status={syncStatus} refresh={refresh} report={report} openActivity={openActivity} onExit={() => setPlanningOpen(false)}/>}
     {reviewOpen && active && !sprint.closed_at && <ReviewPanel sprint={sprint} snapshot={offlineClient?.snapshot?.() ?? { activities, sprints, links, sessions, strategy }} status={syncStatus} refresh={refresh} report={report} onExit={() => setReviewOpen(false)}/>}
     {view==='history'&&retroTarget?.id===sprint.id&&!fullSnapshot.retrospectives?.some(item=>item.sprint_id===sprint.id)&&!retroOpen&&<button onClick={()=>setRetroOpen(true)}>Sprint Retrospective</button>}

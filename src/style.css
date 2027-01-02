@@ -218,3 +218,5 @@
 .activity-kr-picker>summary{cursor:pointer;border:1px solid var(--line-cbd5e1);border-radius:8px;padding:.7rem;font-weight:650;background:var(--bg-f8fafc)}
 .activity-kr-picker[open]>summary{margin-bottom:.55rem}
 .activity-kr-picker>p,.activity-kr-picker>.actions{margin:.5rem 0}
+
+@media(max-width:650px){.topbar nav{flex-wrap:wrap}}

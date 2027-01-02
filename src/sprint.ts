@@ -21,6 +21,15 @@ export function sprintState(sprint: Sprint): 'active' | 'draft' | 'closed' {
   return sprint.lifecycle_state ?? (sprint.closed_at ? 'closed' : 'active')
 }
 
+/** Display partition only: never archive or delete work when it is planned. */
+export function productBacklogActivities(activities: Activity[], sprints: Sprint[], links: SprintActivity[]): Activity[] {
+  const activeIds = new Set(sprints.filter(sprint => sprintState(sprint) === 'active').map(sprint => sprint.id))
+  const planned = new Set(links.filter(link => activeIds.has(link.sprint_id)).map(link => link.activity_id))
+  const available = activities.filter(item => !item.archived_at && !planned.has(item.id))
+  const stories = new Set(available.filter(item => item.type === 'story').map(item => item.id))
+  return available.filter(item => item.type !== 'subtask' || (item.parent_id !== null && stories.has(item.parent_id)))
+}
+
 export function entriesForSprint(sprint: Sprint, links: SprintActivity[], activities: Activity[]): SprintEntry[] {
   const byId = new Map(activities.map(activity => [activity.id, activity]))
   return links.filter(link => link.sprint_id === sprint.id).flatMap(link => {

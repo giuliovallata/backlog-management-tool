@@ -1,6 +1,6 @@
 import { formatEstimateMinutes, priorityLabels, sortActivities } from '../domain'
 import type { Snapshot } from '../offline/model'
-import { entriesForSprint, formatDuration, sessionSeconds, sprintMetrics, sprintState } from '../sprint'
+import { entriesForSprint, formatDuration, productBacklogActivities, sessionSeconds, sprintMetrics, sprintState } from '../sprint'
 import { krProgress, objectiveProgress } from '../strategy'
 
 const italianNumber = (value: number): string => new Intl.NumberFormat('it-IT',{maximumFractionDigits:6}).format(value)
@@ -75,8 +75,10 @@ export function answerQuery(topic: string, snapshot: Snapshot, activityId?: stri
     return selected.length ? `${topic === 'blocked' ? 'Blocked' : 'Incomplete'} (${selected.length}): ${selected.slice(0, 20).map(item => item.title).join('; ')}${selected.length > 20 ? '; altre attività non elencate' : ''}.`
       : topic === 'blocked' ? 'Nessuna attività è Blocked.' : 'Nessuna attività incompleta.'
   }
-  if (topic === 'priorities') return visible.length ? visible.slice(0, 25).map((item, index) => `${index + 1}. ${item.title} — ${priorityLabels[item.priority]}`).join('\n')
-    : 'Il Product Backlog è vuoto.'
+  if (topic === 'priorities') {
+    const backlog = sortActivities(productBacklogActivities(snapshot.activities, snapshot.sprints, snapshot.links)).filter(item => item.type !== 'subtask')
+    return backlog.length ? backlog.slice(0, 25).map((item, index) => `${index + 1}. ${item.title} — ${priorityLabels[item.priority]}`).join('\n') : 'Il Product Backlog è vuoto.'
+  }
   if (topic === 'history') {
     const closed = snapshot.sprints.filter(item => sprintState(item) === 'closed')
     return closed.length ? `Sprint conclusi: ${closed.length}. ${closed.slice(-5).map(item => `${item.starts_on}–${item.ends_on}: ${item.goal || 'senza goal'}`).join('; ')}.` : 'Nessuno Sprint concluso nello storico sincronizzato.'
