@@ -14,7 +14,7 @@ export function manualPlanningIssue(activity: Activity, sprint: Sprint | undefin
     if (issue) return issue
   }
   if (activity.type === 'story' && activity.estimate_points === null) return 'Inserisci la stima in SP nella scheda prima di pianificare.'
-  if (activity.type !== 'story' && activity.estimate_minutes === null) return 'Inserisci la stima in ore e minuti nella scheda prima di pianificare.'
+  if (activity.type === 'task' && activity.estimate_minutes === null) return 'Inserisci la stima in ore e minuti nella scheda prima di pianificare.'
   if (activity.type === 'subtask' && !plannedIds.has(activity.parent_id ?? '')) return 'Aggiungi prima la User Story allo stesso Sprint.'
   return null
 }

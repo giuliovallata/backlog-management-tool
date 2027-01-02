@@ -32,8 +32,11 @@ async function open(page: Page) {
     }
     if(path==='/rest/v1/rpc/apply_strategic_operation'){
       const op=route.request().postDataJSON();if(state.receipts.has(op.p_operation_id))return reply({status:'applied'});state.ops.push(op.p_kind)
-      if(op.p_kind==='strategy_create')state.nodes.push({...op.p_data.fields,id:op.p_data.id,owner_id:owner,archived_at:null,
-        created_at:new Date().toISOString(),updated_at:new Date().toISOString(),sync_version:1})
+      if(op.p_kind==='strategy_create'){
+        state.nodes.push({...op.p_data.fields,id:op.p_data.id,owner_id:owner,archived_at:null,
+          created_at:new Date().toISOString(),updated_at:new Date().toISOString(),sync_version:1})
+        if(op.p_data.fields.kind==='values')state.nodes.filter(n=>n.kind==='vision'&&!n.archived_at&&!n.parent_id).forEach(n=>{n.parent_id=op.p_data.id;n.sync_version=Number(n.sync_version)+1})
+      }
       if(op.p_kind==='strategy_update'){
         const node=state.nodes.find(item=>item.id===op.p_data.id)
         if(node){Object.assign(node,op.p_data.fields);node.sync_version=Number(node.sync_version)+1}
@@ -556,4 +559,24 @@ test('Incremento 13: selettore KR prima del salvataggio, Task e Story offline',a
   await edit.getByRole('button',{name:'Salva',exact:true}).click()
   await expect(edit).toBeHidden()
   await expect.poll(()=>state.links.filter(l=>l.activity_id===task?.id && !l.removed_at).length).toBe(2)
+})
+
+test('Valori personali in un unico campo e revisione semestrale della gerarchia',async({page})=>{
+  const state=await open(page)
+  await page.getByRole('button',{name:'+ Definisci visione'}).click()
+  await create(page,'Visione','Direzione personale')
+  await page.getByRole('button',{name:'+ Definisci valori'}).click()
+  const editor=page.getByRole('dialog',{name:'Crea Valori'})
+  await editor.getByLabel('Lista dei valori personali *').fill('Famiglia\nCrescita\nIntegrità')
+  await editor.getByLabel('Data ultima revisione *').fill('2025-01-31')
+  await editor.getByRole('button',{name:'Salva'}).click()
+  await expect.poll(()=>state.nodes.length).toBe(2)
+  expect(state.nodes.find(n=>n.kind==='vision')?.parent_id).toBe(state.nodes.find(n=>n.kind==='values')?.id)
+  await expect(page.getByRole('button',{name:'+ Definisci valori'})).toHaveCount(0)
+  await page.getByRole('button',{name:'Rivedi i valori'}).click()
+  const edit=page.getByRole('dialog',{name:'Modifica Valori'})
+  await expect(edit.getByLabel('Lista dei valori personali *')).toHaveValue('Famiglia\nCrescita\nIntegrità')
+  await edit.getByRole('button',{name:'Conferma revisione oggi'}).click()
+  await edit.getByRole('button',{name:'Salva'}).click()
+  await expect(page.getByRole('button',{name:'Rivedi i valori'})).toHaveCount(0)
 })

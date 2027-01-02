@@ -80,6 +80,7 @@ describe('Sprint Review', () => {
     snapshot=applyOperation(snapshot,makeOperation(snapshot,'sprint_create',{id:'next',owner_id:owner,
       fields:{starts_on:'2026-01-12',ends_on:'2026-01-18',goal:null,capacity_minutes:60,capacity_sp:3}},'next-op'))
     snapshot=applyOperation(snapshot,makeOperation(snapshot,'sprint_add',{sprint_id:'next',activity_id:'story'},'plan-op'))
+    snapshot=applyOperation(snapshot,makeOperation(snapshot,'sprint_remove',{sprint_id:'next',activity_id:'child'},'remove-child'))
     snapshot=applyOperation(snapshot,makeOperation(snapshot,'sprint_remove',{sprint_id:'next',activity_id:'story'},'remove-op'))
     expect(activeCandidates(snapshot)).toHaveLength(0)
     expect(snapshot.reviews?.[0].content.decisions.story.action).toBe('refine')

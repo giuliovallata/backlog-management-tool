@@ -95,6 +95,7 @@ function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, s
       <span className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span><span>{entry.type === 'story' ? entry.estimate_points === null ? 'SP mancanti' : `${entry.estimate_points} SP` : entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</span></span>
       <span className="kanban-title">{entry.title}</span>
       {unplanned && <span className="not-ready-badge">Da pianificare</span>}
+      {entry.type === "subtask" && entry.estimate_minutes === null && entry.status !== "done" && <span className="not-ready-badge">Da rifinire</span>}
       <ActivityDueDate date={dueDate}/>
       {entry.parent_id && <span className="kanban-parent">↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</span>}
       {activity && <StrategicLabels activity={activity} strategy={strategy}/>}

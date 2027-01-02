@@ -38,7 +38,7 @@ describe('proiezione locale offline', () => {
     expect(() => applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: 'child' }))).toThrow('User Story')
     for (const id of ['a', 'fifty', 'eighty', 'child']) data = applyOperation(data, makeOperation(data, 'sprint_add', { sprint_id: 's', activity_id: id }))
     expect(data.activities.filter(item => ['fifty', 'eighty', 'child'].includes(item.id)).map(item => item.estimate_minutes)).toEqual([50, 80, 75])
-    expect(data.links.map(link => link.activity_id)).toEqual(['a', 'fifty', 'eighty', 'child'])
+    expect(data.links.map(link => link.activity_id)).toEqual(['a', 'child', 'fifty', 'eighty'])
   })
 
   it('applica WIP 1, sessioni e chiusura Sprint con timestamp registrati', () => {

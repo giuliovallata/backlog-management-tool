@@ -26,6 +26,11 @@ async function openBoard(page: Page, withSprint = true) {
     dropReplyAfterApply: false, injectSprintConflict: false, injectPlanningConflict: false, injectSwitchConflict: false,
     injectReviewConflict: false,
     transitionRequests: [] as Array<Record<string, unknown>> }
+  function linkActivity(sprintId:string,activityId:string) {
+    const add=(id:string)=>{if(!state.links.some(link=>link.sprint_id===sprintId&&link.activity_id===id))state.links.push({sprint_id:sprintId,activity_id:id,owner_id:userId,added_at:'',closed_snapshot:null})}
+    add(activityId)
+    if(state.activities.find(a=>a.id===activityId)?.type==='story')state.activities.filter(a=>a.type==='subtask'&&a.parent_id===activityId&&!a.archived_at).forEach(a=>add(a.id))
+  }
   await page.route('https://example.supabase.co/**', async route => {
     const url = new URL(route.request().url())
     const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body), headers: { 'access-control-allow-origin': '*' } })
@@ -102,14 +107,14 @@ async function openBoard(page: Page, withSprint = true) {
         const content=input.p_data.content
         const id=input.p_data.new_sprint_id
         state.sprints.push({...sprint,...content,id,goal:content.goal,lifecycle_state:'active'})
-        state.links.push(...content.selected_ids.map((activity_id:string) => ({sprint_id:id,activity_id,owner_id:userId,added_at:new Date().toISOString(),closed_snapshot:null})))
-        state.initialPlans.push({sprint_id:id,owner_id:userId,snapshot:{...content,activities:state.activities.filter(item => content.selected_ids.includes(item.id))},activated_at:new Date().toISOString()})
+        for(const activityId of content.selected_ids) linkActivity(id,activityId)
+        state.initialPlans.push({sprint_id:id,owner_id:userId,snapshot:{...content,activities:state.activities.filter(item => state.links.some(link=>link.sprint_id===id&&link.activity_id===item.id))},activated_at:new Date().toISOString()})
         state.planningDrafts=[];state.receipts.add(input.p_operation_id);return json({status:'applied',sprint_id:id})
       }
       if (input.p_kind === 'planning_replan') {
         state.replans.push({id:input.p_operation_id,operation_id:input.p_operation_id,sprint_id:input.p_data.sprint_id,owner_id:userId,
           previous_remaining_minutes:null,remaining_minutes:input.p_data.remaining_minutes,changes:input.p_data.changes,source:input.p_data.source,created_at:new Date().toISOString()})
-        for (const change of input.p_data.changes) if (change.action==='remove') state.links=state.links.filter(link => !(link.sprint_id===input.p_data.sprint_id && link.activity_id===change.activity_id))
+        for (const change of input.p_data.changes) if(change.action==='add') linkActivity(input.p_data.sprint_id,change.activity_id); else if (change.action==='remove') state.links=state.links.filter(link => !(link.sprint_id===input.p_data.sprint_id && link.activity_id===change.activity_id))
         state.receipts.add(input.p_operation_id);return json({status:'applied'})
       }
       if (input.p_kind === 'review_save') {
@@ -184,6 +189,7 @@ async function openBoard(page: Page, withSprint = true) {
       if (input.p_kind === 'activity_create') {
         state.savedPoints = input.p_data.fields.estimate_points
         state.activities.push({ ...activity, ...input.p_data.fields, id: input.p_data.id, rank: 2048 })
+        if(input.p_data.fields.type==='subtask') for(const link of [...state.links]) if(link.activity_id===input.p_data.fields.parent_id&&state.sprints.some(s=>s.id===link.sprint_id&&s.lifecycle_state!=='closed'))linkActivity(link.sprint_id,input.p_data.id)
       }
       if (input.p_kind === 'activity_update') {
         const target = state.activities.find(item => item.id === input.p_data.id)
@@ -202,7 +208,7 @@ async function openBoard(page: Page, withSprint = true) {
         if (target) target.archived_at = input.p_data.at
       }
       if (input.p_kind === 'sprint_add' && !state.links.some(link => link.sprint_id === input.p_data.sprint_id && link.activity_id === input.p_data.activity_id))
-        state.links.push({ sprint_id: input.p_data.sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
+        linkActivity(input.p_data.sprint_id,input.p_data.activity_id)
       if (input.p_kind === 'sprint_remove') state.links = state.links.filter(link => !(link.sprint_id === input.p_data.sprint_id && link.activity_id === input.p_data.activity_id))
       if (input.p_kind === 'activity_reorder') (input.p_data.ids as string[]).forEach((id, index) => {
         const item = state.activities.find(activity => activity.id === id)
@@ -223,7 +229,7 @@ async function openBoard(page: Page, withSprint = true) {
         }
         state.transitionRequests.push(input)
         if (input.p_data.include_sprint_id && !state.links.some(link => link.sprint_id === input.p_data.include_sprint_id && link.activity_id === input.p_data.activity_id))
-          state.links.push({ sprint_id: input.p_data.include_sprint_id, activity_id: input.p_data.activity_id, owner_id: userId, added_at: '', closed_snapshot: null })
+          linkActivity(input.p_data.include_sprint_id,input.p_data.activity_id)
         const target = state.activities.find(item => item.id === input.p_data.activity_id)
         if (target) target.status = input.p_data.status
         if (input.p_data.status === 'in_progress') state.sessions.push({ id: input.p_data.new_session_id, owner_id: userId,
@@ -864,7 +870,8 @@ test('ENH-008 lista gerarchica seleziona Story, figlio e Task con riepilogo e co
     .locator(':scope > .planning-item-main > details > summary').click()
   await expect(picker.getByText('Risultato verificabile')).toBeVisible()
   await picker.getByLabel('Seleziona Story da pianificare').check()
-  await picker.getByLabel('Seleziona Subtask da pianificare').check()
+  await expect(picker.getByLabel('Seleziona Subtask da pianificare')).toBeChecked()
+  await expect(picker.getByLabel('Seleziona Subtask da pianificare')).toBeDisabled()
   await picker.getByLabel('Seleziona Task da pianificare').check()
   await expect(picker.locator('.planning-summary')).toContainText('+4 SP; +80 minuti')
   await picker.getByRole('button', { name: 'Comprimi sezione' }).click()
@@ -1101,7 +1108,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.2.8')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.9')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1564,7 +1571,7 @@ test('ENH-13: campi separati e creazione Subtask dalla Story anche offline',asyn
   await child.getByLabel('Titolo *').fill('Subtask diretto')
   await child.getByLabel('Stima minuti').fill('50')
   await child.getByRole('button',{name:'Crea Subtask'}).click()
-  await expect(sheet.getByText('Subtask diretto · To Do · 50 min')).toBeVisible()
+  await expect(sheet.getByRole('button',{name:'Apri dettaglio Subtask diretto'})).toBeVisible()
   await expect(sheet.getByRole('textbox',{name:'Descrizione',exact:true})).toHaveValue('Descrizione in bozza')
   await sheet.getByLabel('Acceptance Criteria').fill('- Verifica nuova')
   await sheet.getByRole('button',{name:'Salva',exact:true}).click()
@@ -1863,14 +1870,18 @@ test('Incremento 14: Subtask nuovo della Story nello Sprint entra in To Do, quel
   await expect(child.getByText(/aggiunto automaticamente allo Sprint Backlog/)).toBeVisible()
   await child.getByLabel('Titolo *').fill('Subtask senza stima nello Sprint')
   await child.getByRole('button',{name:'Crea Subtask'}).click()
-  await expect(story.getByText('Subtask senza stima nello Sprint · To Do')).toBeVisible()
+  await expect(story.getByRole('button',{name:'Apri dettaglio Subtask senza stima nello Sprint'})).toBeVisible()
   await expect.poll(()=>state.activities.length).toBe(3)
-  expect(state.links).toHaveLength(1)
+  expect(state.links).toHaveLength(2)
   await story.getByRole('button',{name:'+ Aggiungi Subtask'}).click()
   await child.getByLabel('Titolo *').fill('Nuovo Subtask nello Sprint')
   await child.getByLabel('Stima minuti').fill('50')
   await child.getByRole('button',{name:'Crea Subtask'}).click()
-  await expect(story.getByText('Nuovo Subtask nello Sprint · To Do · 50 min')).toBeVisible()
+  await expect(story.getByRole('button',{name:'Apri dettaglio Nuovo Subtask nello Sprint'})).toBeVisible()
+  await story.getByRole('button',{name:'Apri dettaglio Nuovo Subtask nello Sprint'}).click()
+  await expect(story.getByLabel('Titolo *')).toHaveValue('Nuovo Subtask nello Sprint')
+  await story.getByRole('button',{name:'Torna alla Story'}).click()
+  await expect(story.getByLabel('Titolo *')).toHaveValue('Story pianificata')
   await story.getByRole('button',{name:'Chiudi'}).click()
   const board=page.getByRole('region',{name:'Kanban dello Sprint'})
   const sidebar=page.getByRole('complementary',{name:'User Story dello Sprint'})
@@ -1878,8 +1889,8 @@ test('Incremento 14: Subtask nuovo della Story nello Sprint entra in To Do, quel
   await expect(board.getByRole('button',{name:'Apri dettaglio Story pianificata'})).toHaveCount(0)
   await expect(sidebar.getByRole('button',{name:'Apri dettaglio Story pianificata'})).toBeVisible()
   const pendingCard=board.locator('.kanban-column[data-status="todo"]').getByRole('button',{name:'Apri dettaglio Subtask senza stima nello Sprint'})
-  await expect(pendingCard).toContainText('Da pianificare')
-  await expect.poll(()=>state.links.length).toBe(2)
+  await expect(pendingCard).toContainText('Da rifinire')
+  await expect.poll(()=>state.links.length).toBe(3)
   await sidebar.getByRole('button',{name:'Mostra Subtask di Story pianificata'}).click()
   await sidebar.getByRole('button',{name:/^User Story/}).click()
   await expect(pendingCard).toBeVisible()
@@ -1890,10 +1901,13 @@ test('Incremento 14: Subtask nuovo della Story nello Sprint entra in To Do, quel
   await expect(child.getByText(/nasce in To Do nel Product Backlog/)).toBeVisible()
   await child.getByLabel('Titolo *').fill('Nuovo Subtask non pianificato')
   await child.getByRole('button',{name:'Crea Subtask'}).click()
-  await expect(story.getByText('Nuovo Subtask non pianificato · To Do')).toBeVisible()
+  await expect(story.getByRole('button',{name:'Apri dettaglio Nuovo Subtask non pianificato'})).toBeVisible()
+  await story.getByRole('button',{name:'Apri dettaglio Nuovo Subtask non pianificato'}).click()
+  await expect(story.getByLabel('Titolo *')).toHaveValue('Nuovo Subtask non pianificato')
+  await story.getByRole('button',{name:'Torna alla Story'}).click()
   await story.getByRole('button',{name:'Chiudi'}).click()
   await expect.poll(()=>state.activities.length).toBe(5)
-  expect(state.links).toHaveLength(2)
+  expect(state.links).toHaveLength(3)
   await page.getByRole('button',{name:'Espandi Story fuori Sprint'}).click()
   await expect(page.getByRole('button',{name:'Apri dettaglio Nuovo Subtask non pianificato'})).toBeVisible()
   expect(state.transitionRequests).toHaveLength(0)
