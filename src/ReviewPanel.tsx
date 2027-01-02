@@ -9,6 +9,8 @@ import type { SyncStatus } from './offline/client'
 import type { ReviewAdvice, ReviewSuggestion } from './assistant/review'
 import { askReview } from './assistant/client'
 import { krProgress } from './strategy'
+import { useActivityDescription } from './activityDescription'
+import { ActivityDescriptionFields } from './ActivityDescriptionFields'
 
 const emptyActivity: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 const assessmentLabels = { achieved: 'Raggiunto', partial: 'Parzialmente raggiunto', not_achieved: 'Non raggiunto', undefined: 'Non definito' }
@@ -21,6 +23,7 @@ function ActivityFields({ activity, activities, create, fullEdit, initial, onCon
   const [form, setForm] = useState<ActivityInput>(initial ? { ...(activity ?? emptyActivity), ...initial } as ActivityInput : activity ? { title: activity.title, description: activity.description, type: activity.type,
     parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points,
     estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : emptyActivity)
+  const description = useActivityDescription(form.description,form.type)
   const [points, setPoints] = useState(formatStoryPoints(initial?.estimate_points ?? activity?.estimate_points ?? null))
   const [hours, setHours] = useState(initial?.estimate_minutes ?? activity?.estimate_minutes ? `${initial?.estimate_minutes ?? activity?.estimate_minutes} min` : '')
   const [error, setError] = useState('')
@@ -30,7 +33,7 @@ function ActivityFields({ activity, activities, create, fullEdit, initial, onCon
     const parsedPoints = form.type === 'story' ? parseStoryPoints(points) : { points:null, error:null }
     const parsedHours = form.type === 'story' ? { minutes:null, error:null } : parseEstimatedDuration(hours)
     if (parsedPoints.error || parsedHours.error) { setError(parsedPoints.error ?? parsedHours.error ?? 'Stima non valida'); return }
-    const fields = { ...form, estimate_points: parsedPoints.points, estimate_minutes: parsedHours.minutes }
+    const fields = { ...form, description: description.description, estimate_points: parsedPoints.points, estimate_minutes: parsedHours.minutes }
     if (!fields.title.trim()) { setError('Inserisci un titolo.'); return }
     if (fields.type === 'subtask' && !activities.some(item => item.id === fields.parent_id && item.type === 'story' && !item.archived_at)) {
       setError('Scegli una User Story attiva.'); return
@@ -41,14 +44,14 @@ function ActivityFields({ activity, activities, create, fullEdit, initial, onCon
       ...(fullEdit ? { priority: fields.priority, due_date: fields.due_date } : {}) })
   }
   return <form className="form review-editor" onSubmit={submit}>
-    {create && <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityInput['type']; patch({ type,
+    {create && <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityInput['type']; description.changeType(type); patch({ type,
       parent_id: null, estimate_points: null, estimate_minutes: null }); setHours(''); setPoints('') }}>
       <option value="story">User Story</option><option value="task">Task</option><option value="subtask">Subtask</option></select></label>}
     {form.type === 'subtask' && create && <label>User Story padre<select value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}>
       <option value="">Scegli</option>{activities.filter(item => item.type === 'story' && !item.archived_at).map(item => <option key={item.id} value={item.id}>{item.title}</option>)}
     </select></label>}
     <label>Titolo<input value={form.title} maxLength={200} required onChange={event => patch({ title: event.target.value })}/></label>
-    <label>Descrizione e Acceptance Criteria<textarea rows={5} value={form.description} onChange={event => patch({ description: event.target.value })}/></label>
+    <ActivityDescriptionFields type={form.type} value={description}/>
     {(create || fullEdit) && <label>Priorità<select value={form.priority} onChange={event => patch({ priority: event.target.value as ActivityInput['priority'] })}>
       {priorities.map(priority => <option key={priority} value={priority}>{priorityLabels[priority]}</option>)}</select></label>}
     {(create || fullEdit) && <label>Scadenza (facoltativa)<input type="date" value={form.due_date ?? ''} onChange={event => patch({due_date:event.target.value || null})}/></label>}
@@ -129,10 +132,23 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
     finally { setBusy(false) }
   }
   function patch(changes: Partial<ReviewContent>) { setSaved(false); setContent(previous => ({ ...previous, ...changes })) }
+  function openResidual(revisit = false) {
+    if (!incomplete.length) {setStep(4);return}
+    const pending = incomplete.findIndex(entry=>!content.decisions[entry.id]?.confirmed)
+    if (pending === -1 && !revisit) {setStep(4);return}
+    setItemIndex(pending === -1 ? 0 : pending)
+    setStep(3)
+  }
   function decide(id: string, action: 'keep' | 'refine' | 'archive', fields?: Partial<ActivityInput>) {
     if (action === 'archive' && !window.confirm('Archiviare questa attività alla chiusura della Review? I Subtask attivi richiedono una decisione separata. Lo storico resterà disponibile.')) return
-    patch({ decisions: { ...content.decisions, [id]: { action, fields, confirmed: true } } })
-    setItemIndex(Math.min(itemIndex + 1, incomplete.length - 1))
+    const decisions = { ...content.decisions, [id]: { action, fields, confirmed: true } }
+    patch({ decisions })
+    if (step === 3) {
+      const currentIndex = incomplete.findIndex(entry=>entry.id===id)
+      const pending = incomplete.map((entry,index)=>({entry,index})).filter(({entry})=>!decisions[entry.id]?.confirmed)
+      if (!pending.length) setStep(4)
+      else setItemIndex((pending.find(({index})=>index>currentIndex) ?? pending[0]).index)
+    }
   }
   function addAdaptation(adaptation: ReviewAdaptation) {
     patch({ adaptations: [...content.adaptations.filter(item => item.id !== adaptation.id), adaptation] })
@@ -197,7 +213,7 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
         decisions: Object.fromEntries(Object.entries(content.decisions).filter(([id]) => incomplete.some(item => item.id === id)).map(([id, decision]) => [id, { ...decision, confirmed: false }])),
         adaptations: content.adaptations.map(item => ({ ...item, confirmed: false })) })}>Aggiorna dati e riconferma</button></div>}
     <nav className="review-steps" aria-label="Fasi della Review">{['Risultati','Goal','Strategia','Residuo','Adattamenti','Conferma'].map((label,index) =>
-      <button type="button" key={label} className={step === index ? '' : 'secondary'} onClick={() => setStep(index)}>{index+1}. {label}</button>)}</nav>
+      <button type="button" key={label} className={step === index ? '' : 'secondary'} onClick={() => index===3 ? openResidual(true) : setStep(index)}>{index+1}. {label}</button>)}</nav>
     {step === 0 && <section><h3>Risultati della composizione corrente</h3><p>{initialPlan ? 'Confronto con il piano iniziale conservato all’attivazione.' : 'Piano iniziale non disponibile per questo Sprint storico. I risultati saranno congelati alla chiusura.'}</p>
       {initialPlan && <div className="planning-item"><h4>Baseline iniziale immutabile</h4><p>Goal: {String(initialPlan.snapshot.goal ?? '—')} · Capacità iniziale {String(initialPlan.snapshot.capacity_minutes)} minuti e {String(initialPlan.snapshot.capacity_sp)} SP.</p>
         <p>Attività iniziali: {((initialPlan.snapshot.activities ?? []) as Activity[]).map(item => item.title).join(', ') || 'nessuna'}.</p>
@@ -221,8 +237,8 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
     {step === 2 && <section><h3>Contributo strategico osservato</h3><p>I valori KR sono quelli disponibili ora. La Review non attribuisce da sola avanzamento allo Sprint e non modifica i KR.</p>
       {strategic.length ? strategic.map(row => <article className="review-item" key={row.kr.id}><strong>{row.objective.title} · {row.kr.title}</strong>
         <p>{row.kr.year} Q{row.kr.quarter} · Valore: {row.kr.current_value ?? 'Non disponibile'} · Target: {row.kr.target ?? 'Non disponibile'} · Progresso: {progressText(row.kr)}</p><p>Attività: {row.activities.map(item => item.title).join(', ')}</p></article>) : <p>Nessun KR collegato.</p>}
-      <button onClick={() => setStep(3)}>Continua</button></section>}
-    {step === 3 && <section><h3>Attività incomplete ({Object.values(content.decisions).filter(item => item.confirmed).length}/{incomplete.length})</h3>
+      <button onClick={() => openResidual()}>Continua</button></section>}
+    {step === 3 && <section><h3>Attività incomplete ({incomplete.filter(item => content.decisions[item.id]?.confirmed).length}/{incomplete.length})</h3>
       {incomplete.length === 0 ? <p>Nessuna attività incompleta.</p> : incomplete.map((entry,index) => index === Math.min(itemIndex, incomplete.length - 1) ? <article className="review-item" key={entry.id}>
         <h4>{entry.title}</h4><p>{entry.type} · {statusLabels[entry.status]}{entry.parent_id && ` · Figlio di ${entries.find(item => item.id === entry.parent_id)?.title ?? 'Story'}`}</p>
         <p>Decisione: {content.decisions[entry.id]?.confirmed ? content.decisions[entry.id].action : 'Da confermare'}</p>
@@ -264,7 +280,7 @@ export default function ReviewPanel({ sprint, snapshot, status, refresh, report,
         {item.fields?.description && ` · ${item.fields.description}`}</li>)}</ul>
       <h4>KR osservati ({strategic.length})</h4><ul>{strategic.map(row => <li key={row.kr.id}>{row.objective.title} · {row.kr.title}: {row.kr.current_value ?? 'non disponibile'} · {progressText(row.kr)}</li>)}</ul>
       {issue && <p className="warning" role="alert">{issue}</p>}
-      <div className="actions"><button className="secondary" onClick={() => setStep(3)}>Rivedi decisioni</button><button disabled={busy || Boolean(issue)} onClick={() => void finish()}>{busy ? 'Salvataggio…' : 'Conferma Review e chiudi Sprint'}</button></div>
+      <div className="actions"><button className="secondary" onClick={() => openResidual(true)}>Rivedi decisioni</button><button disabled={busy || Boolean(issue)} onClick={() => void finish()}>{busy ? 'Salvataggio…' : 'Conferma Review e chiudi Sprint'}</button></div>
     </section>}
   </section>
 }

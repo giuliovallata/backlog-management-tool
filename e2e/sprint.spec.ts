@@ -254,6 +254,9 @@ async function dragCard(page: Page, title: string, status: 'todo' | 'in_progress
   await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 })
   await expect(target).toHaveClass(/kanban-column-over/)
   await page.mouse.up()
+  // dnd-kit suppresses document click events for 50 ms after release.
+  // Wait for that guard before simulating a separate confirmation click.
+  await page.waitForTimeout(100)
 }
 
 test('Kanban a quattro colonne desktop e Product Backlog raggiungibile', async ({ page }) => {
@@ -1014,7 +1017,8 @@ test('5 SP restano invariati dopo scroll, pianificazione, riapertura e ricaricam
   await page.getByRole('button', { name: 'Product Backlog' }).click()
   await page.getByRole('button', { name: /Nuova attività/ }).click()
   await page.getByLabel('Titolo *').fill('Story da 5 SP')
-  await page.getByLabel('Descrizione').fill('Risultato misurabile\nAcceptance Criteria:\n- Risultato verificato')
+  await page.getByLabel('Descrizione',{exact:true}).fill('Risultato misurabile')
+  await page.getByLabel('Acceptance Criteria',{exact:false}).fill('- Risultato verificato')
   const points = page.getByLabel('Stima (SP)')
   await points.fill('5')
   await points.hover()
@@ -1062,7 +1066,7 @@ test('creazione offline persiste alla riapertura e si sincronizza una volta', as
   await expect(page.getByRole('button', { name: 'Aggiorna ora' })).toBeEnabled()
   await page.getByRole('button', { name: 'Più tardi' }).click()
   await page.locator('.app-info summary').click()
-  await expect(page.getByText('Versione 0.2.0')).toBeVisible()
+  await expect(page.getByText('Versione 0.2.2')).toBeVisible()
   expect(state.activities.some(item => item.title === 'Story salvata offline')).toBe(false)
   await page.reload()
   await page.getByRole('button', { name: 'Product Backlog' }).click()
@@ -1250,6 +1254,16 @@ for(const offline of [false,true]) test(`Retrospective ${offline?'offline':'onli
   await expect(retro).toBeVisible()
   for(let index=1;index<=3;index++){
     await retro.locator('.review-steps button').nth(index).click()
+    if(index===1){
+      const check=retro.getByRole('checkbox',{name:'Nessun elemento da segnalare'})
+      await check.check()
+      const layout=await check.evaluate(element=>{
+        const checkbox=element.getBoundingClientRect(), label=element.parentElement!.getBoundingClientRect()
+        return {offset:checkbox.left-label.left, height:checkbox.height, labelHeight:label.height, labelDisplay:getComputedStyle(element.parentElement!).display}
+      })
+      expect(layout.offset).toBeLessThan(2); expect(layout.height).toBeGreaterThanOrEqual(20); expect(layout.labelHeight).toBeGreaterThanOrEqual(44); expect(layout.labelDisplay).toBe('flex')
+      await check.uncheck()
+    }
     await retro.getByLabel('Risposta').fill(`Risposta ${index}`)
   }
   await retro.locator('.review-steps button').nth(5).click()
@@ -1479,5 +1493,76 @@ test('Sprint Review: abbandono immediato non riaccoda un autosalvataggio ritarda
   await page.waitForTimeout(600)
   expect(state.reviewDrafts).toHaveLength(0)
   expect(state.activities[0].archived_at).toBeNull()
+  expect(state.sprints[0].lifecycle_state).toBe('active')
+})
+
+test('ENH-13: tema scuro persiste, anche dopo ricarica offline',async({page,context})=>{
+  await page.setViewportSize({width:390,height:844})
+  await openBoard(page)
+  const toggle=page.getByRole('button',{name:'Tema scuro'})
+  await toggle.click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await expect(page.locator('.kanban-card').first()).not.toHaveCSS('background-color','rgb(255, 255, 255)')
+  await page.getByRole('button',{name:'Apri dettaglio Story pianificata'}).click()
+  await expect(page.locator('.sheet')).toHaveCSS('background-color','rgb(28, 39, 56)')
+  await page.getByRole('button',{name:'Chiudi',exact:true}).click()
+  await page.evaluate(()=>navigator.serviceWorker.ready);await context.setOffline(true);await page.reload()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','dark')
+  await toggle.click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme','light')
+})
+
+test('ENH-13: campi separati e creazione Subtask dalla Story anche offline',async({page,context})=>{
+  const state=await openBoard(page)
+  await page.getByRole('button',{name:'Apri dettaglio Story pianificata'}).click()
+  const sheet=page.getByRole('dialog',{name:'Modifica attività'})
+  await expect(sheet.getByRole('textbox',{name:'Descrizione',exact:true})).toHaveValue('Risultato chiaro')
+  await expect(sheet.getByLabel('Acceptance Criteria')).toHaveValue('- Risultato verificato')
+  await sheet.getByRole('textbox',{name:'Descrizione',exact:true}).fill('Descrizione in bozza')
+  await sheet.getByRole('button',{name:'+ Aggiungi Subtask'}).click()
+  let child=page.getByRole('dialog',{name:'Nuovo Subtask'})
+  await child.getByLabel('Titolo *').fill('Da annullare')
+  await child.getByRole('button',{name:'Annulla'}).click()
+  await expect(sheet.getByRole('textbox',{name:'Descrizione',exact:true})).toHaveValue('Descrizione in bozza')
+  expect(state.activities).toHaveLength(1)
+  await page.evaluate(()=>navigator.serviceWorker.ready);await context.setOffline(true)
+  await sheet.getByRole('button',{name:'+ Aggiungi Subtask'}).click()
+  child=page.getByRole('dialog',{name:'Nuovo Subtask'})
+  await child.getByLabel('Titolo *').fill('Subtask diretto')
+  await child.getByLabel('Stima minuti').fill('50')
+  await child.getByRole('button',{name:'Crea Subtask'}).click()
+  await expect(sheet.getByText('Subtask diretto · To Do · 50 min')).toBeVisible()
+  await expect(sheet.getByRole('textbox',{name:'Descrizione',exact:true})).toHaveValue('Descrizione in bozza')
+  await sheet.getByLabel('Acceptance Criteria').fill('- Verifica nuova')
+  await sheet.getByRole('button',{name:'Salva',exact:true}).click()
+  await expect(sheet).toHaveCount(0)
+  expect(state.activities).toHaveLength(1)
+  await context.setOffline(false)
+  await expect.poll(()=>state.activities.length).toBe(2)
+  expect(state.activities.find(a=>a.title==='Subtask diretto')).toMatchObject({parent_id:'a',type:'subtask',status:'todo',estimate_minutes:50})
+  expect(state.links).toHaveLength(1)
+  await expect.poll(()=>state.activities[0].description).toBe('Descrizione in bozza\n\nAcceptance Criteria:\n- Verifica nuova')
+})
+
+for (const withResidual of [false,true]) test(`ENH-13 Review prosegue in autonomia con ${withResidual?'residuo':'zero attività incomplete'}`,async({page})=>{
+  const state=await openBoard(page)
+  if(!withResidual) state.activities[0].status='done'
+  else {
+    state.activities.push({...activity,id:'b',title:'Seconda attività',type:'task',estimate_points:null,estimate_minutes:30})
+    state.links.push({...links[0],activity_id:'b'})
+  }
+  await page.reload()
+  await page.getByRole('button',{name:'Sprint Review'}).click()
+  const review=page.getByRole('region',{name:'Sprint Review'})
+  await review.getByRole('button',{name:/3\. Strategia/}).click()
+  await review.getByRole('button',{name:'Continua'}).click()
+  if(withResidual){
+    await expect(review.getByText('Attività incomplete (0/2)')).toBeVisible()
+    await review.getByRole('button',{name:'Mantieni'}).click()
+    await expect(review.getByText('Seconda attività',{exact:true})).toBeVisible()
+    await review.getByRole('button',{name:'Mantieni'}).click()
+  }
+  await expect(review.getByRole('heading',{name:'Adattamenti Product Backlog'})).toBeVisible()
+  expect(state.reviews).toHaveLength(0)
   expect(state.sprints[0].lifecycle_state).toBe('active')
 })

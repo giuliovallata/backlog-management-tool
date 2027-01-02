@@ -331,3 +331,28 @@ La finalizzazione passa dalla RPC versionata: proprietà, allowlist, versione de
 Android fisico, due dispositivi reali, PostgREST ospitato, aggiornamento effettivo del Service Worker, backup/ripristino Preview ed eventuale AI reale restano verifiche manuali prima dell'approvazione del Product Owner.
 
 Verifiche locali della candidata 0.2.0: `npm run lint` e `npm run typecheck` superati; **112/112 unit test**; `npm run test:db` superato su PostgreSQL 16 isolato con migrazione `00016` fresh e upgrade da `00015`, RLS/RPC, concorrenza, idempotenza, rollback e backup/ripristino; **76/76 E2E** con Chromium e API simulate, senza retry nella corsa finale; build PWA e Pages Functions superate. Nessuna migrazione remota né chiamata AI a pagamento eseguita.
+
+## Incremento 13: usabilità quotidiana (0.2.1)
+
+Sei miglioramenti richiesti durante l'uso della versione 0.2.0, formalizzati in INCREMENT_13.md. Non sono necessarie migrazioni: il tema chiaro/scuro è una preferenza locale del dispositivo (default chiaro); le Story hanno campi Descrizione e Acceptance Criteria distinti nell'editor e nella Review, conservando il formato testuale già usato da DoR, RPC e sync. I collegamenti ai KR del trimestre corrente sono modificabili dalla scheda anche in Sprint; ogni Subtask eredita i link della Story. La Review salta il residuo vuoto o prosegue dopo l'ultima decisione confermata, senza chiudere automaticamente lo Sprint. Le checkbox Retro sono allineate al testo. Dalla scheda di una Story salvata si crea un Subtask To Do con parent fisso, senza inserimento automatico nello Sprint, mantenendo eventuali modifiche non salvate della Story.
+
+### Checklist unica Preview 0.2.1
+
+1. Verifica la versione su desktop e Android; passa da chiaro a scuro prima/dopo login, ricarica anche offline, controlla leggibilità di card, Kanban, editor, Obiettivi, assistente, Review, Planning e Retro; torna al tema chiaro.
+2. Crea e modifica Story con Descrizione e AC separati; apri una Story legacy e controlla i campi; salva senza variazioni e verifica i contenuti. Controlla DoR, Refinement e la Story con AC vuoti. Task/Subtask non hanno AC.
+3. Dalla Kanban in Sprint collega più KR correnti a Story/Task, anche offline; verifica label, rimozione, storico ed ereditarietà sui Subtask. Nessun cambiamento a Sprint, WIP o timer.
+4. In Review prova Sprint vuoto e tutto Done, poi più attività incomplete: salta o avanza alla successiva non decisa; verifica la ripresa della bozza, revisione decisioni e conferma finale ancora necessaria.
+5. In Retro verifica allineamento e tocco checkbox “Nessun elemento da segnalare” su mobile; salva e riprendi.
+6. Crea e annulla Subtask dalla Story, incluso uno offline con stima 50 minuti. Verifica parent preimpostato, ritorno alla scheda con bozza invariata, stato To Do e nessuna associazione automatica allo Sprint.
+7. Aggiorna PWA con modifiche offline in attesa; riconnetti, verifica sincronizzazione una sola volta e conflitti tra due dispositivi. Controlla DoR, Sprint, WIP, timer, RLS/PostgREST, Review/Retro/Planning e KR senza regressioni.
+
+La validazione su dispositivi reali e Supabase ospitato resta manuale. Nessuna modifica al database remoto o chiamata AI a pagamento.
+
+Verifiche locali della candidata 0.2.1: lint e typecheck superati; **116/116 unit test**; suite SQL/RLS/RPC, upgrade legacy, concorrenza e ripristino su PostgreSQL isolato superata (stessi script SQL eseguiti direttamente con client PostgreSQL, senza Docker); **81/81 scenari E2E** con Chromium e API simulate, verificati tra suite completa e prove mirate (aggiornato l'assert della versione, corretto il locator del campo Descrizione e aggiunto il test KR offline in Kanban); build PWA e Pages Functions riuscite. La build Vite segnala un bundle superiore a 500 kB. Restano le prove manuali in Preview.
+
+### Feedback Preview 0.2.2 — selettore KR
+Il campo **Key Results** è presente già alla creazione di Task/User Story, immediatamente dopo il tipo. Aprire “Seleziona Key Result” per scegliere più KR attivi del trimestre corrente; label visibili e collegamenti correnti già selezionati. Si possono deselezionare e confermare dalla scheda esistente oppure usare Salva. Nella nuova attività il Salva accoda insieme attività e link in una transazione IndexedDB; il server applica le RPC esistenti in ordine, con ricevute e conflitti. I Subtask ereditano i KR e i link di periodi passati restano nello storico. Nessuna migrazione.
+
+Verifica aggiuntiva Preview: crea una Story e un Task con due KR, anche offline, salva/annulla e controlla label e sincronizzazione unica; riapri e modifica la selezione con Salva o conferma dedicata, anche in Kanban e su Android. Verifica che altri trimestri e KR archiviati non siano selezionabili.
+
+Verifiche locali della candidata 0.2.2: lint, typecheck, **116/116 unit test**, suite PostgreSQL isolata SQL/RLS/RPC, upgrade, concorrenza e ripristino, build PWA e Pages Functions superati. **82/82 scenari E2E distinti** verificati tra la suite completa (80 passati) e le ripetizioni mirate riuscite dei due casi sensibili alla temporizzazione (Kanban offline e riapertura PWA). Il test di drag attende il termine del blocco click di dnd-kit; il caso PWA è stato ripetuto sulla build già disponibile. Rimane il precedente avviso Vite per il bundle oltre 500 kB. Nessuna chiamata AI a pagamento o modifica al database remoto.

@@ -1,9 +1,9 @@
 import { createClient } from '@supabase/supabase-js'
 import type { Activity, ActivityInput, Priority } from './domain'
 import type { Sprint, SprintActivity, SprintInput, TimeSession } from './sprint'
-import { changedActivityFields } from './offline/model'
+import { changedActivityFields, type Snapshot, type OperationKind } from './offline/model'
 import { OfflineClient } from './offline/client'
-import type { StrategicNode, StrategySnapshot } from './strategy'
+import { availableCurrentKrs, type StrategicNode, type StrategySnapshot } from './strategy'
 import { readyIssue } from './readiness'
 import type { ReviewContent, ReviewDraft, FinalReview, ReviewCandidate } from './review'
 import type { PlanningContent } from './sprintPlanning'
@@ -29,13 +29,26 @@ function requireClient(): OfflineClient {
   return offlineClient
 }
 
-export async function saveActivity(input: ActivityInput, ownerId: string, id?: string): Promise<void> {
+export async function saveActivity(input: ActivityInput, ownerId: string, id?: string, krSelection?: ReadonlyMap<string,boolean>): Promise<void> {
   const client = requireClient()
   if (id) {
-    const activity = client.snapshot().activities.find(item => item.id === id)
+    const snapshot=client.snapshot()
+    const activity = snapshot.activities.find(item => item.id === id)
     if (!activity) throw new Error('Attività non trovata')
     const fields = changedActivityFields(activity, input)
-    if (Object.keys(fields).length) await client.enqueue('activity_update', { id, fields })
+    const operations: {kind:OperationKind;data:Record<string,unknown>}[] = Object.keys(fields).length ? [{kind:'activity_update',data:{id,fields}}] : []
+    if (krSelection?.size) {
+      if(input.type==='subtask')throw new Error('I Subtask ereditano i Key Result dalla Story.')
+      const strategy=snapshot.strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]}
+      const available=availableCurrentKrs(strategy,ownerId)
+      if([...krSelection.keys()].some(krId=>!available.some(kr=>kr.id===krId)))throw new Error('Il trimestre o i Key Result disponibili sono cambiati. Aggiorna la selezione.')
+      const links=strategy.strategicLinks.filter(link=>link.activity_id===id && !link.removed_at)
+      const addIds=[...krSelection].filter(([krId,checked])=>checked && !links.some(link=>link.kr_id===krId)).map(([krId])=>krId)
+      const removeIds=links.filter(link=>krSelection.get(link.kr_id)===false).map(link=>link.id)
+      operations.push(...activityKrOperations(snapshot,id,addIds,removeIds))
+    }
+    if(krSelection?.size)await client.enqueueBatch(operations)
+    else if(operations.length)await client.enqueue(operations[0].kind,operations[0].data)
   } else {
     await createActivity(input, ownerId)
   }
@@ -44,6 +57,43 @@ export async function createActivity(input: ActivityInput, ownerId: string, id: 
   await requireClient().enqueue('activity_create', { id, owner_id: ownerId,
     fields: { ...input, title: input.title.trim() } })
   return id
+}
+export async function createActivityWithKrs(input: ActivityInput, ownerId: string, krIds: string[]): Promise<string> {
+  const client = requireClient()
+  const available = availableCurrentKrs(client.snapshot().strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]},ownerId)
+  const ids = [...new Set(krIds)]
+  if (ids.length && (input.type === 'subtask' || ids.some(id => !available.some(kr => kr.id === id)))) {
+    throw new Error('Seleziona solo Key Result disponibili del trimestre corrente.')
+  }
+  const id = crypto.randomUUID(), linkedAt = new Date().toISOString()
+  await client.enqueueBatch([
+    {kind:'activity_create',data:{id,owner_id:ownerId,fields:{...input,title:input.title.trim()}}},
+    ...ids.map(kr_id=>({kind:'strategy_link_add' as const,data:{id:crypto.randomUUID(),kr_id,activity_id:id,linked_at:linkedAt}}))
+  ])
+  return id
+}
+
+function activityKrOperations(snapshot: Snapshot,activityId: string,addIds: string[],removeIds: string[]): {kind:OperationKind;data:Record<string,unknown>}[] {
+  const activity = snapshot.activities.find(item=>item.id===activityId)
+  if (!activity || activity.archived_at || activity.type==='subtask') throw new Error('Attività non disponibile per i collegamenti.')
+  const strategy = snapshot.strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]}
+  const available = availableCurrentKrs(strategy,activity.owner_id)
+  const ids = [...new Set(addIds)]
+  if (ids.some(id=>!available.some(kr=>kr.id===id))) throw new Error('Seleziona solo Key Result disponibili del trimestre corrente.')
+  const removals = [...new Set(removeIds)].map(id=>{
+    const link=strategy.strategicLinks.find(item=>item.id===id && item.activity_id===activityId && !item.removed_at)
+    if (!link || !available.some(kr=>kr.id===link.kr_id)) throw new Error('I collegamenti sono cambiati. Aggiorna la selezione.')
+    return link
+  })
+  const at=new Date().toISOString()
+  return [
+    ...removals.map(link=>({kind:'strategy_link_remove' as const,data:{id:link.id,kr_id:link.kr_id,activity_id:activityId,removed_at:at}})),
+    ...ids.map(kr_id=>({kind:'strategy_link_add' as const,data:{id:crypto.randomUUID(),kr_id,activity_id:activityId,linked_at:at}}))
+  ]
+}
+export async function changeActivityKrs(activityId: string,addIds: string[],removeIds: string[]):Promise<void> {
+  const client=requireClient()
+  await client.enqueueBatch(activityKrOperations(client.snapshot(),activityId,addIds,removeIds))
 }
 export async function deleteActivity(id: string): Promise<void> { await requireClient().enqueue('activity_archive', { id, at: new Date().toISOString() }) }
 export async function reorderActivities(priority: Priority, ids: string[]): Promise<void> {
