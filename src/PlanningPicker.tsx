@@ -22,7 +22,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     (candidateIds.has(item.id) || item.type === 'story' && orderedChildren(candidates, item.id).length > 0)))
     .filter(item => !query || `${item.title} ${item.description}`.toLocaleLowerCase('it-IT').includes(query) ||
       orderedChildren(candidates, item.id).some(child => `${child.title} ${child.description}`.toLocaleLowerCase('it-IT').includes(query)))
-  const chosen = activities.filter(item => selected.has(item.id))
+  const chosen = activities.filter(item => selected.has(item.id) || item.type === "subtask" && !item.archived_at && selected.has(item.parent_id ?? "") && !linked.has(item.id))
   const impact = planningImpact(chosen, metrics)
   function toggle(item: Activity) {
     setSelected(previous => {
@@ -45,7 +45,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     const showChildren = expanded.has(item.id) || Boolean(query)
     return <article className={`planning-item${child ? ' planning-child' : ''}`} key={item.id}>
       <div className="planning-item-main">
-        {available && <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={busy || Boolean(issue)} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>}
+        {available && <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id) || item.type === 'subtask' && selected.has(item.parent_id ?? '')} disabled={busy || Boolean(issue) || item.type === 'subtask' && selected.has(item.parent_id ?? '')} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>}
         {!available && <strong>{item.title}</strong>}
         <p>{item.type === 'story' ? 'User Story' : item.type === 'task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · {item.type === 'story' ? item.estimate_points === null ? 'SP mancanti' : `${item.estimate_points} SP` : item.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}{child ? ` · Story ${activities.find(parent => parent.id === item.parent_id)?.title ?? ''}` : ''}{already ? ' · Già nello Sprint' : ''}</p>
         <ActivityDueDate date={item.due_date}/>
@@ -68,7 +68,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     const currentLinks = latest?.links ?? links
     const planned = new Set(currentLinks.filter(link => link.sprint_id === sprint.id).map(link => link.activity_id))
     const topChosen = sortActivities(currentActivities.filter(item => selected.has(item.id) && item.type !== 'subtask'))
-    const children = currentActivities.filter(item => selected.has(item.id) && item.type === 'subtask')
+    const children = currentActivities.filter(item => selected.has(item.id) && item.type === 'subtask' && !topChosen.some(parent => parent.id === item.parent_id))
       .sort((a, b) => (currentActivities.find(parent => parent.id === a.parent_id)?.rank ?? 0) - (currentActivities.find(parent => parent.id === b.parent_id)?.rank ?? 0) ||
         (a.subtask_rank ?? 0) - (b.subtask_rank ?? 0) || a.id.localeCompare(b.id))
     const ordered = [...topChosen, ...children]
@@ -89,7 +89,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     const completed: string[] = []
     try {
       for (const item of ordered) {
-        try { await addSprintActivity(sprint.id, item.id); completed.push(item.id); setOutcomes(previous => ({ ...previous, [item.id]: 'Aggiunta locale in attesa di sincronizzazione.' })) }
+        try { await addSprintActivity(sprint.id, item.id); completed.push(item.id,...(item.type === 'story' ? currentActivities.filter(child => child.parent_id === item.id && !child.archived_at).map(child => child.id) : [])); setOutcomes(previous => ({ ...previous, [item.id]: 'Aggiunta locale in attesa di sincronizzazione.' })) }
         catch (cause) {
           const message = cause instanceof Error ? cause.message : 'Aggiunta non riuscita'
           setOutcomes(previous => ({ ...previous, [item.id]: message }))
@@ -102,9 +102,9 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     } catch (cause) { report(cause instanceof Error ? cause.message : 'Aggiornamento della pianificazione non riuscito; controlla la sincronizzazione.') }
     finally { setBusy(false) }
   }
-  return <section className="planning"><header className="planning-header"><div><h2>Aggiungi dal Product Backlog</h2>{selected.size > 0 && <p>{selected.size} {selected.size === 1 ? 'attività selezionata' : 'attività selezionate'}</p>}</div><button type="button" className="secondary" aria-expanded={opened} aria-controls="planning-content" onClick={() => onOpenedChange(!opened)}>{opened ? 'Comprimi sezione' : 'Espandi sezione'}</button></header>
+  return <section className="planning"><header className="planning-header"><div><h2>Aggiungi dal Product Backlog</h2>{chosen.length > 0 && <p>{chosen.length} {chosen.length === 1 ? 'attività selezionata' : 'attività selezionate'}</p>}</div><button type="button" className="secondary" aria-expanded={opened} aria-controls="planning-content" onClick={() => onOpenedChange(!opened)}>{opened ? 'Comprimi sezione' : 'Espandi sezione'}</button></header>
     <div id="planning-content" className="planning-content" hidden={!opened}>
-    <p>Seleziona Story, Task e Subtask singolarmente. La pianificazione manuale richiede una stima; il Subtask richiede la Story nello stesso Sprint e non aumenta SP o ore dei Task indipendenti.</p>
+    <p>Selezionando una Story includi automaticamente tutti i suoi Subtask non archiviati. Quelli senza stima sono Da rifinire; non aumentano SP o ore dei Task indipendenti.</p>
     <label>Cerca attività<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo o descrizione"/></label>
     <div className="planning-list">{top.length ? top.map(item => row(item)) : <p>Nessuna attività disponibile per questa ricerca.</p>}</div>
     {chosen.length > 0 && <div className="planning-summary"><h3>Selezione ({chosen.length})</h3><p>{chosen.map(item => item.title).join(', ')}</p>

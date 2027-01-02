@@ -141,6 +141,25 @@ export function changedActivityFields(before: Activity, input: ActivityInput): R
   return Object.fromEntries(activityFields.filter(key => before[key] !== input[key]).map(key => [key, input[key]]))
 }
 
+/** Mirror the database's owned, non-archived child membership trigger. */
+function includeStoryChildren(snapshot: Snapshot, sprint: Sprint, storyId: string, at: string) {
+  for (const child of snapshot.activities.filter(item => item.type === 'subtask' && item.parent_id === storyId && item.owner_id === sprint.owner_id && !item.archived_at)) {
+    if (snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === child.id)) continue
+    snapshot.links.push({ sprint_id: sprint.id, activity_id: child.id, owner_id: child.owner_id, added_at: at, closed_snapshot: null })
+    expireCandidate(snapshot, child.id, at)
+    Object.assign(sprint, nextVersion(sprint), {updated_at: at})
+  }
+}
+function includeNewChild(snapshot: Snapshot, child: Activity, at: string) {
+  if (child.type !== 'subtask' || child.archived_at || !child.parent_id) return
+  for (const sprint of snapshot.sprints.filter(item => item.owner_id === child.owner_id && sprintState(item) !== 'closed' &&
+    snapshot.links.some(link => link.sprint_id === item.id && link.activity_id === child.parent_id))) {
+    if (snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === child.id)) continue
+    snapshot.links.push({ sprint_id:sprint.id, activity_id:child.id, owner_id:child.owner_id, added_at:at, closed_snapshot:null })
+    expireCandidate(snapshot,child.id,at)
+    Object.assign(sprint,nextVersion(sprint),{updated_at:at})
+  }
+}
 export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot {
   const next = structuredClone(snapshot)
   const data = op.data
@@ -193,18 +212,22 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (issue) throw new Error(issue)
     const owner=next.planningDrafts[0].owner_id
     let sprint=content.target_sprint_id ? requireSprint(next,content.target_sprint_id) : null
+    const existingDraft=Boolean(sprint)
     if (!sprint) {
       sprint={ id:String(data.new_sprint_id), owner_id:owner, starts_on:content.starts_on, ends_on:content.ends_on,
         goal:content.goal.trim(), capacity_minutes:content.capacity_minutes, capacity_sp:content.capacity_sp,
         closed_at:null,closed_metrics:null,created_at:now,updated_at:now,sync_version:1,lifecycle_state:'draft' }
       next.sprints.push(sprint)
     }
+    if (existingDraft) Object.assign(sprint,nextVersion(sprint),{updated_at:now})
     Object.assign(sprint,nextVersion(sprint),{ starts_on:content.starts_on,ends_on:content.ends_on,goal:content.goal.trim(),
       capacity_minutes:content.capacity_minutes,capacity_sp:content.capacity_sp,lifecycle_state:'active',updated_at:now })
     for (const id of content.selected_ids) if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===id)) {
       next.links.push({ sprint_id:sprint.id,activity_id:id,owner_id:owner,added_at:now,closed_snapshot:null })
       expireCandidate(next,id,now)
+      Object.assign(sprint,nextVersion(sprint),{updated_at:now})
     }
+    for (const id of content.selected_ids) if (next.activities.some(item => item.id === id && item.type === "story")) includeStoryChildren(next,sprint,id,now)
     next.initialPlans ??= []
     next.initialPlans.push({ sprint_id:sprint.id,owner_id:owner,snapshot:initialPlanSnapshot(next,sprint,content),activated_at:now })
     next.planningDrafts=[]
@@ -222,12 +245,21 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
         if (activity.status==='in_progress' || next.sessions.some(item => item.activity_id===activity.id && !item.ended_at)) throw new Error('Ferma prima il timer')
         if (activity.type==='story' && next.links.some(link => link.sprint_id===sprint.id && next.activities.some(item => item.id===link.activity_id && item.parent_id===activity.id && !changes.some(row => row.activity_id===link.activity_id && row.action==='remove')))) throw new Error('Rimuovi prima i Subtask')
         next.links=next.links.filter(link => !(link.sprint_id===sprint.id && link.activity_id===activity.id))
+        Object.assign(sprint,nextVersion(sprint),{updated_at:now})
       } else if (change.action==='add') {
-        if (next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) throw new Error('Appartenenza Sprint cambiata')
+        if (next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) {
+          if (activity.type === "subtask" && changes.some(row => row.activity_id === activity.parent_id && row.action === "add")) continue
+          throw new Error('Appartenenza Sprint cambiata')
+        }
         if (activity.type==='story') { const issue=readyIssue(activity); if (issue) throw new Error(issue) }
-        if (activity.archived_at || (activity.type==='story' ? activity.estimate_points===null : activity.estimate_minutes===null) ||
+        if (activity.archived_at || (activity.type==='story' ? activity.estimate_points===null : activity.type==='task' && activity.estimate_minutes===null) ||
           activity.type==='subtask' && !next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.parent_id)) throw new Error('Attività non pianificabile')
-        if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) next.links.push({ sprint_id:sprint.id,activity_id:activity.id,owner_id:activity.owner_id,added_at:now,closed_snapshot:null })
+        if (!next.links.some(link => link.sprint_id===sprint.id && link.activity_id===activity.id)) {
+          next.links.push({ sprint_id:sprint.id,activity_id:activity.id,owner_id:activity.owner_id,added_at:now,closed_snapshot:null })
+          expireCandidate(next,activity.id,now)
+          Object.assign(sprint,nextVersion(sprint),{updated_at:now})
+        }
+        if (activity.type === 'story') includeStoryChildren(next,sprint,activity.id,now)
       } else throw new Error('Adattamento non valido')
     }
     next.replans ??= []
@@ -304,7 +336,13 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
         archived_at: null, created_at: now, updated_at: now, sync_version: 1 }
       const error = validateNode(created, strategy.nodes)
       if (error) throw new Error(error)
+      if (created.kind === 'vision' && !created.parent_id) created.parent_id = strategy.nodes.find(item => item.kind === 'values' && item.owner_id === created.owner_id && !item.archived_at)?.id ?? null
       strategy.nodes.push(created)
+      if (created.kind === 'values') for (const vision of strategy.nodes.filter(item => item.kind === 'vision' && item.owner_id === created.owner_id && !item.archived_at && !item.parent_id)) {
+        const previous = structuredClone(vision)
+        Object.assign(vision,{parent_id:created.id, sync_version:vision.sync_version+1, updated_at:now})
+        strategy.strategicChanges = [...strategy.strategicChanges ?? [],{id:op.id+'-vision',owner_id:vision.owner_id,node_id:vision.id,operation_id:op.id,before_data:previous,after_data:structuredClone(vision),at:now}]
+      }
     } else if (op.kind === 'strategy_update') {
       if (!node || node.archived_at) throw new Error('Elemento non disponibile')
       const fields = data.fields as Partial<StrategicNode>
@@ -361,6 +399,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     const subtaskRank = fields.type === 'subtask' ? Math.max(0, ...orderedChildren(next.activities, String(fields.parent_id)).map(item => item.subtask_rank ?? item.rank)) + 1024 : null
     next.activities.push({ ...fields, id, owner_id: String(data.owner_id), title: fields.title.trim(), status: 'todo', status_changed_at: null, rank,
       subtask_rank: subtaskRank, archived_at: null, legacy_wip: false, created_at: now, updated_at: now, sync_version: 1 })
+    includeNewChild(next, next.activities.at(-1)!, now)
   } else if (op.kind === 'activity_update') {
     const activity = requireActivity(next, String(data.id))
     const oldPriority = activity.priority
@@ -372,7 +411,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (message) throw new Error(message)
     if (next.links.some(link => link.activity_id === activity.id && sprintState(requireSprint(next, link.sprint_id)) === 'active') &&
       (updated.type !== activity.type || updated.parent_id !== activity.parent_id ||
-        (updated.type === 'story' ? updated.estimate_points === null : updated.estimate_minutes === null))) {
+        (updated.type === 'story' ? updated.estimate_points === null : updated.type === 'task' && updated.estimate_minutes === null))) {
       throw new Error('Mantieni tipo, parentela e stima delle attività pianificate')
     }
     if ((updated.type !== activity.type || updated.parent_id !== activity.parent_id) &&
@@ -389,6 +428,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     }
     if (updated.type !== activity.type && next.activities.some(item => item.parent_id === activity.id)) throw new Error('La Story contiene Subtask')
     Object.assign(activity, nextVersion(updated), { updated_at: now })
+    if (activity.type !== oldType || activity.parent_id !== oldParent) includeNewChild(next,activity,now)
     if (updated.type !== oldType || updated.parent_id !== oldParent) {
       activity.subtask_rank = updated.type === 'subtask'
         ? Math.max(0, ...orderedChildren(next.activities.filter(item => item.id !== activity.id), String(updated.parent_id)).map(item => item.subtask_rank ?? item.rank)) + 1024
@@ -449,9 +489,10 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (op.kind === 'sprint_add' || op.kind === 'sprint_add_draft') {
       if (existing) return next
       if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
-      if (activity.archived_at || (activity.type === 'story' ? activity.estimate_points === null : activity.estimate_minutes === null)) throw new Error('Stima necessaria per pianificare')
+      if (activity.archived_at || (activity.type === 'story' ? activity.estimate_points === null : activity.type === 'task' && activity.estimate_minutes === null)) throw new Error('Stima necessaria per pianificare')
       if (activity.type === 'subtask' && !next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.parent_id)) throw new Error('Aggiungi prima la User Story')
       next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+      if (activity.type === 'story') includeStoryChildren(next,sprint,activity.id,now)
       if (sprint.id !== next.reviewCandidates?.find(item => item.activity_id === activity.id && !item.superseded_at)?.sprint_id) expireCandidate(next,activity.id,now)
     } else {
       if (!existing) throw new Error('Attività non pianificata')
@@ -465,6 +506,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
     if (sprintState(sprint) !== 'active' || activity.status !== 'in_progress' || activity.archived_at || next.links.some(link => link.sprint_id === sprint.id && link.activity_id === activity.id)) throw new Error('Inclusione non disponibile')
     if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
     next.links.push({ sprint_id: sprint.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+    if (activity.type === 'story') includeStoryChildren(next,sprint,activity.id,now)
     expireCandidate(next,activity.id,now)
     Object.assign(sprint, nextVersion(sprint), { updated_at: now })
   } else if (op.kind === 'sprint_activate_draft') {
@@ -483,6 +525,7 @@ export function applyOperation(snapshot: Snapshot, op: SyncOperation): Snapshot 
       if (data.include_sprint_id !== active.id || plannedSprint(next, activity.id)) throw new Error('Appartenenza Sprint cambiata')
       if (activity.type === 'story') { const issue = readyIssue(activity); if (issue) throw new Error(issue) }
       next.links.push({ sprint_id: active.id, activity_id: activity.id, owner_id: activity.owner_id, added_at: now, closed_snapshot: null })
+      if (activity.type === 'story') includeStoryChildren(next,active,activity.id,now)
       expireCandidate(next,activity.id,now)
       Object.assign(active, nextVersion(active), { updated_at: now })
     } else if (!plannedSprint(next, activity.id)) throw new Error('Conferma prima l’inclusione nello Sprint')

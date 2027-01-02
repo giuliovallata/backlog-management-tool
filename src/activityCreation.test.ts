@@ -18,11 +18,10 @@ function applyCreation(snapshot:Snapshot, fields:ActivityInput=input) {
 }
 
 describe('Creazione Subtask di una Story pianificata',()=>{
-  it('accoda creazione e associazione in ordine e proietta subito il figlio nella Kanban, non il padre',()=>{
+  it('accoda una sola creazione atomica e proietta subito il figlio nella Kanban, non il padre',()=>{
     const base=makeBase()
     const operations=activityCreationOperations(base,input,'u','new')
-    expect(operations.map(op=>op.kind)).toEqual(['activity_create','sprint_add'])
-    expect(operations[1].data).toEqual({sprint_id:sprint.id,activity_id:'new'})
+    expect(operations.map(op=>op.kind)).toEqual(['activity_create'])
     const next=applyCreation(base)
     expect(next.activities.find(a=>a.id==='new')).toMatchObject({status:'todo',parent_id:parent.id,estimate_minutes:50})
     expect(next.links.map(l=>l.activity_id)).toEqual([parent.id,'new'])
@@ -47,14 +46,14 @@ describe('Creazione Subtask di una Story pianificata',()=>{
     expect(productBacklogActivities(next.activities,next.sprints,next.links).map(a=>a.id)).toContain('new')
     expect(activityCreationOperations(base,{...input,type:'task',parent_id:null},'u','task').map(op=>op.kind)).toEqual(['activity_create'])
   })
-  it('crea anche senza stima e mostra il figlio senza alterare la pianificazione',()=>{
+  it('crea e include il figlio anche senza stima',()=>{
     const base=makeBase()
     const next=applyCreation(base,{...input,estimate_minutes:null})
     const entries=entriesForSprint(sprint,next.links,next.activities)
     expect(next.activities.find(a=>a.id==='new')).toMatchObject({estimate_minutes:null,status:'todo'})
-    expect(next.links).toEqual(base.links)
-    expect(sprintMetrics(sprint,entries,[]).total_count).toBe(1)
-    expect(visibleOperationalEntries(entries,sprintStoryGroups(entries,next.activities),next.activities,'u').map(a=>a.id)).toEqual(['existing','new'])
+    expect(next.links.map(link=>link.activity_id)).toEqual([parent.id,'new'])
+    expect(sprintMetrics(sprint,entries,[]).total_count).toBe(2)
+    expect(visibleOperationalEntries(entries,sprintStoryGroups(entries,next.activities),next.activities,'u').map(a=>a.id)).toEqual(['new','existing'])
     expect(base.activities).toHaveLength(2)
     expect(base.links).toHaveLength(1)
   })
@@ -67,4 +66,16 @@ describe('Creazione Subtask di una Story pianificata',()=>{
     expect(next.sessions).toEqual([session])
     expect(next.activities.find(item=>item.id==='new')?.status).toBe('todo')
   })
+})
+
+it('aggiunge tutti i figli non archiviati alla selezione della Story, anche Done e senza stima',()=>{
+  const base=makeBase()
+  const snapshot:Snapshot={...base,links:[],activities:[parent,existingChild,child('missing',parent.id,{estimate_minutes:null}),child('done',parent.id,{status:'done'}),child('archived',parent.id,{archived_at:'2027-01-01'}),child('other','other-parent')]}
+  const next=applyOperation(snapshot,makeOperation(snapshot,'sprint_add',{sprint_id:sprint.id,activity_id:parent.id}))
+  expect(next.links.map(l=>l.activity_id)).toEqual([parent.id,'existing','missing','done'])
+  expect(next.sessions).toEqual([])
+  expect(next.sprints[0].sync_version).toBe(5)
+  expect(next.activities.find(a=>a.id==='missing')?.estimate_minutes).toBeNull()
+  const edited=applyOperation(next,makeOperation(next,'activity_update',{id:'missing',fields:{description:'Rifinimento'}}))
+  expect(edited.activities.find(a=>a.id==='missing')?.description).toBe('Rifinimento')
 })

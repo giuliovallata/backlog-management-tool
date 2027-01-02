@@ -49,7 +49,7 @@ export default function SprintReplanPanel({sprint,snapshot,status,refresh,report
     if (!Number.isSafeInteger(Number(hours)) || !Number.isSafeInteger(Number(minutes)) || Number(hours)<0 || Number(minutes)<0 || Number(minutes)>59 || !Number.isSafeInteger(remaining)) {
       report('Inserisci ore e minuti residui interi validi.'); return
     }
-    const changes=[...removed.map(activity_id => ({activity_id,action:'remove' as const})),...added.map(activity_id => ({activity_id,action:'add' as const}))]
+    const changes=[...removed.map(activity_id => ({activity_id,action:'remove' as const})),...added.filter(id=>!available.some(item=>item.id===id&&item.type==='subtask'&&added.includes(item.parent_id??''))).map(activity_id => ({activity_id,action:'add' as const}))]
     if (!window.confirm(`Confermare la capacità residua da ora di ${remaining} minuti${previous===null ? '' : ` (precedente ${previous})`} e ${changes.length} adattamenti? La capacità iniziale, il Goal, lo storico e le attività del backlog restano conservati.`)) return
     setBusy(true)
     try { await saveReplan(sprint.id,remaining,changes); await refresh(); setRemoved([]);setAdded([])
@@ -72,9 +72,9 @@ export default function SprintReplanPanel({sprint,snapshot,status,refresh,report
         {item.title} · {priorityLabels[item.priority]}{active ? ' · ferma prima il timer' : childPresent ? ' · rimuovi prima i Subtask' : ''}<ActivityDueDate date={snapshot.activities.find(activity => activity.id === item.id)?.due_date}/></label>
     })}</fieldset>
     <details><summary>Aggiungi attività stimate e Ready (facoltativo)</summary>{available.map((item:Activity) => {
-      const reason=item.type==='story' ? readyIssue(item) : item.estimate_minutes===null ? 'Stima mancante' : null
+      const reason=item.type==='story' ? readyIssue(item) : item.type==='task' && item.estimate_minutes===null ? 'Stima mancante' : null
       const parentMissing=item.type==='subtask' && !planned.has(item.parent_id ?? '') && !added.includes(item.parent_id ?? '')
-      return <label key={item.id}><input type="checkbox" checked={added.includes(item.id)} disabled={Boolean(reason || parentMissing) || busy} onChange={() => toggle(item.id,'add')}/>
+      return <label key={item.id}><input type="checkbox" checked={added.includes(item.id) || item.type==='subtask' && added.includes(item.parent_id ?? '')} disabled={Boolean(reason || parentMissing) || busy || item.type==='subtask' && added.includes(item.parent_id ?? '')} onChange={() => toggle(item.id,'add')}/>
         {item.title} · {priorityLabels[item.priority]}{reason && ` · ${reason}`}{parentMissing && ' · seleziona la Story padre'}<ActivityDueDate date={item.due_date}/></label>
     })}</details>
     <p>{selected.size} adattamenti scelti. Le attività rimosse rimangono nel Product Backlog e conservano sessioni e contenuti.</p>

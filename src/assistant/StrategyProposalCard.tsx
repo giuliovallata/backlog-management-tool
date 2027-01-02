@@ -6,11 +6,12 @@ import type { ProposedStrategy } from './contracts'
 type Props={action: ProposedStrategy; snapshot: Snapshot; busy: boolean; stale: boolean; offline: boolean;
   complete: boolean;
   onConfirm: (action: ProposedStrategy) => void; onReject: () => void}
-const kinds={vision:'Visione',annual:'Obiettivo annuale',objective:'Objective',kr:'Key Result'} as const
+const kinds={values:'Valori',vision:'Visione',annual:'Obiettivo annuale',objective:'Objective',kr:'Key Result'} as const
 const labels: Record<string,string>={title:'Titolo',description:'Descrizione',parent_id:'Obiettivo padre',year:'Anno',quarter:'Trimestre',
   horizon:'Orizzonte',expected_result:'Risultato atteso',metric:'Metrica',unit:'Unità',baseline:'Baseline',target:'Target',
   direction:'Direzione',mode:'Modalità',auto_metric:'Regola automatica',due_date:'Scadenza',weight:'Peso',weighted:'Media ponderata'}
 const createFields: Record<StrategicNode['kind'],string[]>={
+  values:['description','due_date'],
   vision:['title','description','horizon'],
   annual:['parent_id','title','description','year','expected_result','metric','unit','baseline','target'],
   objective:['parent_id','title','description','quarter','weighted'],

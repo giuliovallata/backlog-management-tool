@@ -5,7 +5,7 @@ import { formatEstimateMinutes, orderedChildren, priorityLabels, sortActivities,
 import { descriptionSections } from './planning'
 import { activeCandidates } from './review'
 import { readyIssue } from './readiness'
-import { activeQuarterKrs, forecastStoryPoints, newPlanning, planningBaseline, planningIssue, planningSummary,
+import { activeQuarterKrs, expandedPlanningIds, forecastStoryPoints, newPlanning, planningBaseline, planningIssue, planningSummary,
   samePlanningBaseline, type PlanningContent } from './sprintPlanning'
 import type { Snapshot } from './offline/model'
 import type { SyncStatus } from './offline/client'
@@ -59,11 +59,11 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
   const summary=planningSummary(snapshot,content)
   const forecast=forecastStoryPoints(snapshot,content)
   const issue=planningIssue(snapshot,content)
-  const selected=new Set(content.selected_ids)
+  const selected=new Set(expandedPlanningIds(snapshot,content.selected_ids))
   const candidates=activeCandidates(snapshot)
   const quarterKrs=activeQuarterKrs(snapshot,ownerId)
   const objectives=new Map(snapshot.strategy?.nodes.map(item => [item.id,item]) ?? [])
-  const available=snapshot.activities.filter(item => !item.archived_at && item.status!=='done')
+  const available=snapshot.activities.filter(item => !item.archived_at && (item.status!=='done' || item.type==='subtask'))
   const query=search.trim().toLocaleLowerCase('it-IT')
   const top=sortActivities(available.filter(item => item.type!=='subtask' && (filter==='all' || item.type===filter || filter==='retro' && snapshot.retroImprovements?.some(row=>row.id===item.id))))
     .filter(item => !query || `${item.title} ${item.description}`.toLocaleLowerCase('it-IT').includes(query) ||
@@ -82,7 +82,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
   }
   function activityRow(item:Activity,child=false) {
     const ready=item.type==='story' ? readyIssue(item) : null
-    const missing=item.type==='story' ? item.estimate_points===null : item.estimate_minutes===null
+    const missing=item.type==='story' ? item.estimate_points===null : item.type==='task' && item.estimate_minutes===null
     const parentMissing=item.type==='subtask' && !selected.has(item.parent_id ?? '')
     const reason=ready ?? (missing ? 'Inserisci manualmente la stima nella scheda.' : parentMissing ? 'Seleziona prima la Story padre.' : item.status==='in_progress' ? 'Ferma prima il timer.' : null)
     const sections=descriptionSections(item.description)
@@ -90,8 +90,8 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
     const improvement=snapshot.retroImprovements?.find(row=>row.id===item.id)
     const kr=linkedKeyResults(item,snapshot.strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]})
     return <article className={`planning-item${child ? ' planning-child' : ''}`} key={item.id}>
-      <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={Boolean(reason)} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>
-      <p>{item.type==='story' ? 'User Story' : item.type==='task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · rank {item.rank} · {item.type==='story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes===null ? 'Stima mancante' : formatEstimateMinutes(item.estimate_minutes)}</p>
+      <label><input type="checkbox" aria-label={`Seleziona ${item.title}`} checked={selected.has(item.id)} disabled={Boolean(reason) || item.type === 'subtask'} onChange={() => toggle(item)}/><strong>{item.title}</strong></label>
+      <p>{item.type==='story' ? 'User Story' : item.type==='task' ? 'Task indipendente' : 'Subtask'} · {priorityLabels[item.priority]} · {statusLabels[item.status]} · rank {item.rank} · {item.type==='story' ? `${item.estimate_points ?? '—'} SP` : item.estimate_minutes===null ? 'Da rifinire · stima mancante' : formatEstimateMinutes(item.estimate_minutes)}</p>
       <ActivityDueDate date={item.due_date}/>
       {carry && <p className="warning">Candidato dalla Review dello Sprint {snapshot.sprints.find(sprint => sprint.id===carry.sprint_id)?.starts_on ?? carry.sprint_id}; non preselezionato.</p>}
       {improvement&&<p className="warning">Miglioramento Retro · Sprint {snapshot.sprints.find(sprint=>sprint.id===improvement.source_sprint_id)?.starts_on??improvement.source_sprint_id} · {improvement.problem} · Risultato atteso: {improvement.expected_result} · Criterio: {improvement.verification_criterion}. Non preselezionato.</p>}
@@ -145,7 +145,7 @@ export default function SprintPlanningPanel({ snapshot,status,ownerId,refresh,re
         <p>Progresso: {krProgress(kr)?.capped.toFixed(1) ?? 'Non disponibile'}% · Attività contribuenti: {snapshot.activities.filter(item => linkedKeyResults(item,snapshot.strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]}).some(link => link.id===kr.id)).map(item => item.title).join(', ') || 'nessuna'}</p></article>) : <p>Nessun KR attivo nel trimestre corrente.</p>}
       <button onClick={() => setStep(2)}>Continua</button></section>}
     {step===2 && <section><h3>Sprint Goal</h3><label>Goal obbligatorio<textarea value={content.goal} onChange={event => patch({goal:event.target.value})}/></label><p>Definisci tu il risultato atteso. L’assistente può proporre testo, senza applicarlo.</p><button onClick={() => setStep(3)}>Continua</button></section>}
-    {step===3 && <section><h3>Seleziona il lavoro</h3><p>Story e Subtask si scelgono singolarmente. Le Story Da rifinire restano visibili ma non selezionabili.</p>
+    {step===3 && <section><h3>Seleziona il lavoro</h3><p>La selezione di una Story include tutti i suoi Subtask non archiviati, anche senza stima. Le Story Da rifinire non sono selezionabili.</p>
       <div className="form-grid"><label>Cerca<input type="search" value={search} onChange={event => setSearch(event.target.value)}/></label><label>Tipo<select value={filter} onChange={event => setFilter(event.target.value as typeof filter)}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task indipendenti</option><option value="retro">Miglioramento Retro</option></select></label></div>
       <div className="planning-list">{top.map(item => activityRow(item))}</div><p>Selezionate: {summary.selected.map(item => item.title).join(', ') || 'nessuna'}</p>
       <button onClick={() => setStep(4)}>Continua</button></section>}

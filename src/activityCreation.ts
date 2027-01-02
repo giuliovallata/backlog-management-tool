@@ -13,10 +13,7 @@ export function activeSprintForParent(snapshot: CreationContext, ownerId: string
     snapshot.links.some(link => link.sprint_id === sprint.id && link.activity_id === parent.id && link.owner_id === ownerId))
 }
 
-/** Plan just the new child, never previously unplanned children or the parent itself. */
-export function activityCreationOperations(snapshot: CreationContext, input: ActivityInput, ownerId: string, id: string): CreationOperation[] {
-  const sprint = input.type === 'subtask' ? activeSprintForParent(snapshot, ownerId, input.parent_id) : undefined
-  const operations: CreationOperation[] = [{ kind: 'activity_create', data: { id, owner_id: ownerId, fields: { ...input, title: input.title.trim() } } }]
-  if (sprint && input.estimate_minutes !== null) operations.push({ kind: 'sprint_add', data: { sprint_id: sprint.id, activity_id: id } })
-  return operations
+/** Membership is now assigned atomically by the activity-create operation. */
+export function activityCreationOperations(_snapshot: CreationContext, input: ActivityInput, ownerId: string, id: string): CreationOperation[] {
+  return [{ kind: 'activity_create', data: { id, owner_id: ownerId, fields: { ...input, title: input.title.trim() } } }]
 }

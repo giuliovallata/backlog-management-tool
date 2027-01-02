@@ -31,7 +31,7 @@ it('lascia facoltativa la stima di un Subtask di una Story fuori Sprint',async()
 it('salva il nuovo Subtask senza stima nella Story pianificata',async()=>{
   const close=vi.fn()
   render(<SubtaskCreator parent={parent} inActiveSprint ownerId="u" stories={[parent]} refresh={vi.fn(async()=>{})} onClose={close}/>)
-  expect(screen.getByText(/senza stima sarà Da pianificare/)).toBeVisible()
+  expect(screen.getByText(/senza stima sarà Da rifinire/)).toBeVisible()
   fireEvent.change(screen.getByLabelText('Titolo *'),{target:{value:'Figlio'}})
   fireEvent.click(screen.getByRole('button',{name:'Crea Subtask'}))
   await waitFor(()=>expect(close).toHaveBeenCalledTimes(1))

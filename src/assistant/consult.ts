@@ -21,9 +21,10 @@ function strategicAnswer(snapshot: Snapshot, history: boolean, nodeId?: string, 
     return false
   }
   const scoped=selected ? nodes.filter(item => item.id===selected.id || ancestors(item.id,selected.id) || ancestors(selected.id,item.id)) : nodes
-  const showContext=Boolean(selected?.kind==='vision' || selected?.kind==='annual' || /\b(?:visione|vision|annuali?|annual)\b/i.test(question))
+  const showContext=Boolean(selected?.kind==='values' || selected?.kind==='vision' || selected?.kind==='annual' || /\b(?:valori|visione|vision|annuali?|annual)\b/i.test(question))
   const lines: string[]=[]
   if (showContext) {
+    for (const values of scoped.filter(item=>item.kind==='values').slice(0,1)) lines.push(`Valori personali: ${values.description}.`)
     const visions=scoped.filter(item => item.kind==='vision')
     for (const vision of visions.slice(0,2)) lines.push(`Visione: ${vision.title}${vision.archived_at ? ' (archiviata)' : ''}${vision.qualitative ? ` · valutazione: ${vision.qualitative}` : ''}.`)
     if (visions.length>2) lines.push(`Altre ${visions.length-2} visioni non elencate.`)

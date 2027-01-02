@@ -1,7 +1,7 @@
 import type { Activity } from './domain'
 import type { TimeSession } from './sprint'
 
-export type NodeKind = 'vision' | 'annual' | 'objective' | 'kr'
+export type NodeKind = 'values' | 'vision' | 'annual' | 'objective' | 'kr'
 export type KrDirection = 'increase' | 'decrease' | 'binary'
 export type KrMode = 'manual' | 'conversational' | 'automatic'
 export type AutoMetric = 'hours' | 'done_count'
@@ -24,11 +24,14 @@ export const emptyStrategy = (): StrategySnapshot => ({ nodes: [], strategicLink
 export function validateNode(node: StrategicNode, nodes: StrategicNode[]): string | null {
   if (!node.title.trim() || node.title.length > 200 || node.description.length > 5000) return 'Titolo o descrizione non validi'
   const parent = nodes.find(item => item.id === node.parent_id)
-  const parentKind: Record<NodeKind, NodeKind | null> = { vision: null, annual: 'vision', objective: 'annual', kr: 'objective' }
-  if (node.kind === 'vision') {
-    if (node.parent_id || node.year || node.quarter) return 'Visione non valida'
-    if (node.metric || node.baseline !== null || node.target !== null || node.current_value !== null) return 'La visione è qualitativa'
-    if (!node.archived_at && nodes.some(item => item.kind === 'vision' && !item.archived_at && item.id !== node.id)) return 'Esiste già una visione corrente'
+  const parentKind: Record<NodeKind, NodeKind | null> = { values: null, vision: 'values', annual: 'vision', objective: 'annual', kr: 'objective' }
+  if (node.kind === 'vision' || node.kind === 'values') {
+    if (node.year || node.quarter || node.kind === 'values' && node.parent_id || node.kind === 'vision' && node.parent_id && (!parent || parent.kind !== 'values' || parent.owner_id !== node.owner_id || parent.archived_at)) return 'Gerarchia strategica non valida'
+    if (node.kind === 'values' && (!node.description.trim() || node.title !== 'Valori personali')) return 'Inserisci i valori in un unico campo'
+    if (node.due_date && (!/^\d{4}-\d{2}-\d{2}$/.test(node.due_date) || Number.isNaN(Date.parse(node.due_date)) || new Date(node.due_date).toISOString().slice(0,10) !== node.due_date || node.due_date > localReviewDate())) return 'Data di revisione non valida'
+    if (node.kind === 'values' && !node.due_date) return 'Definisci la data di revisione dei valori'
+    if (node.metric || node.unit || node.baseline !== null || node.target !== null || node.current_value !== null) return 'La visione è qualitativa'
+    if (!node.archived_at && nodes.some(item => item.kind === node.kind && item.owner_id === node.owner_id && !item.archived_at && item.id !== node.id)) return 'Esiste già un elemento corrente di questo tipo'
   } else if (!parent || parent.kind !== parentKind[node.kind] || parent.owner_id !== node.owner_id || parent.archived_at) return 'Gerarchia strategica non valida'
   if (node.kind === 'annual') {
     if (!Number.isInteger(node.year) || (node.year ?? 0) < 2000 || (node.year ?? 0) > 2200 || node.quarter !== null) return 'Anno non valido'
@@ -52,6 +55,25 @@ export function validateNode(node: StrategicNode, nodes: StrategicNode[]): strin
     if (node.mode === 'automatic' && !node.auto_metric || node.mode !== 'automatic' && node.auto_metric) return 'Regola automatica non valida'
   }
   return null
+}
+
+/** The existing due_date is the explicit last-review date for qualitative roots only.
+ * Calendar months, clamped to the last day (31 August -> 28/29 February). */
+export function localReviewDate(date = new Date()): string {
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`
+}
+export function nextStrategicReview(last: string | null): string | null {
+  if (!last || !/^\d{4}-\d{2}-\d{2}$/.test(last)) return null
+  const [year, month, day] = last.split('-').map(Number)
+  const target = new Date(Date.UTC(year, month - 1 + 6, 1))
+  const end = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth()+1, 0)).getUTCDate()
+  target.setUTCDate(Math.min(day,end))
+  return target.toISOString().slice(0,10)
+}
+export function strategicReviewDue(node: StrategicNode, date = localReviewDate()): boolean {
+  if (node.archived_at || !['values','vision'].includes(node.kind)) return false
+  const next = nextStrategicReview(node.due_date)
+  return !next || next <= date
 }
 
 export function krProgress(node: StrategicNode): { raw: number; capped: number; reached: boolean } | null {

@@ -331,4 +331,7 @@ restored="$(docker exec "$container" psql -U postgres -d increment12restore -At 
   "select (select count(*) from public.sprint_retrospectives where owner_id in ('00000000-0000-0000-0000-000000000271','00000000-0000-0000-0000-000000000272')),(select count(*) from public.retro_improvements where owner_id='00000000-0000-0000-0000-000000000271');")"
 if [ "$restored" != '2|1' ]; then echo "Backup/ripristino Retro invalido: $restored" >&2; exit 1; fi
 apply_sql_file increment02test supabase/tests/increment_12_lifecycle.sql
+apply_sql_file increment02test supabase/tests/increment_15_before.sql
+apply_sql_file increment02test supabase/migrations/20260101000017_story_subtasks_values.sql
+apply_sql_file increment02test supabase/tests/increment_15.sql
 echo 'Migrazioni, integrazione, RLS/RPC, upgrade legacy e concorrenza: OK'

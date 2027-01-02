@@ -54,8 +54,13 @@ export function newPlanning(snapshot: Snapshot, now = new Date()): PlanningConte
   return { starts_on:localDate(now), ends_on:localDate(end), goal:'', capacity_minutes:0, capacity_sp:0,
     selected_ids:[], target_sprint_id:null, baseline:planningBaseline(snapshot), forecast:null, confirmed_overrun:false }
 }
+export function expandedPlanningIds(snapshot: Snapshot, ids: string[]): string[] {
+  const selected = new Set(ids)
+  for (const child of snapshot.activities) if (child.type === 'subtask' && !child.archived_at && child.parent_id && selected.has(child.parent_id)) selected.add(child.id)
+  return [...selected]
+}
 export function planningSummary(snapshot: Snapshot, content: PlanningContent) {
-  const selected = content.selected_ids.flatMap(id => snapshot.activities.find(item => item.id === id) ?? [])
+  const selected = expandedPlanningIds(snapshot,content.selected_ids).flatMap(id => snapshot.activities.find(item => item.id === id) ?? [])
   const taskMinutes = selected.filter(item => item.type === 'task').reduce((sum,item) => sum+(item.estimate_minutes ?? 0),0)
   const subtaskMinutes = selected.filter(item => item.type === 'subtask').reduce((sum,item) => sum+(item.estimate_minutes ?? 0),0)
   const missingTaskEstimates = selected.filter(item => item.type === 'task' && item.estimate_minutes === null).map(item => item.id)
@@ -79,14 +84,14 @@ export function planningIssue(snapshot: Snapshot, content: PlanningContent): str
   if (new Set(content.selected_ids).size!==content.selected_ids.length) return 'Attività duplicate nel piano.'
   const target = content.target_sprint_id ? snapshot.sprints.find(item => item.id===content.target_sprint_id) : null
   if (content.target_sprint_id && (!target || sprintState(target)!=='draft')) return 'Sprint Draft non più disponibile.'
-  if (target && snapshot.links.some(link => link.sprint_id===target.id && !content.selected_ids.includes(link.activity_id)))
+  if (target && snapshot.links.some(link => link.sprint_id===target.id && !expandedPlanningIds(snapshot,content.selected_ids).includes(link.activity_id)))
     return 'Il Draft esistente contiene attività: conservale nel piano o gestiscile esplicitamente.'
-  const selected = new Set(content.selected_ids)
+  const selected = new Set(expandedPlanningIds(snapshot,content.selected_ids))
   for (const id of selected) {
     const item = snapshot.activities.find(activity => activity.id===id)
-    if (!item || item.archived_at || item.status==='done' || item.status==='in_progress') return 'Attività non disponibile per il Planning.'
+    if (!item || item.archived_at || item.status==='done' && item.type!=='subtask' || item.status==='in_progress') return 'Attività non disponibile per il Planning.'
     if (item.type==='story') { const issue = readyIssue(item); if (issue) return issue }
-    if (item.type==='story' ? item.estimate_points===null : item.estimate_minutes===null) return 'Inserisci manualmente le stime mancanti prima di pianificare.'
+    if (item.type==='story' ? item.estimate_points===null : item.type==='task' && item.estimate_minutes===null) return 'Inserisci manualmente le stime mancanti prima di pianificare.'
     if (item.type==='subtask' && !selected.has(item.parent_id ?? '')) return 'Seleziona prima la Story padre del Subtask.'
   }
   if (snapshot.sprints.some(item => sprintState(item)==='active')) return 'Completa la Review dello Sprint attivo prima di attivare il piano.'

@@ -407,3 +407,9 @@ Per una Story dello Sprint attivo, tutti i Subtask non archiviati ancora incompl
 Checklist aggiuntiva: aprire la Preview aggiornata alla 0.2.8, verificare il Subtask To Do già creato senza stima, chiudere il pannello Story e controllare che rimanga una sola scheda. Provare creazione con/senza stima, filtro KR e Story, annullamento della transizione, inclusione confermata, reload/sync offline, e rimozione dell'associazione senza perdita del figlio. Verificare su desktop e Android.
 
 Verifiche locali della 0.2.8: lint, typecheck, 139/139 unit/component test, build PWA e Pages Functions riuscite. Playwright rileva 91 scenari; il test mirato non può avviare Chromium (binario mancante), e la suite SQL è bloccata dalla mancanza di Docker. Pubblicazione Draft per Preview; completare queste verifiche prima della produzione.
+
+### Versione 0.2.9 — Subtask e valori personali
+- L'inserimento di una Story in uno Sprint aperto include tutti i suoi Subtask non archiviati, con stato e tempi invariati. I nuovi figli ereditano l'appartenenza; quelli senza stima e non completati sono evidenziati come **Da rifinire**. La Story rimane nel pannello dedicato; ogni Subtask ha la propria scheda Kanban.
+- Dal dettaglio della Story si apre ogni Subtask e si torna alla Story conservando la bozza.
+- Obiettivi: un solo campo multilinea Valori personali, radice della Visione e della gerarchia esistente. Per Valori e Visione, data dell'ultima revisione e promemoria dopo sei mesi di calendario; la revisione è confermata manualmente. Le visioni esistenti senza data richiedono revisione.
+- Migrazione additiva `20260101000017_story_subtasks_values.sql`: eseguire prima in Preview, verificando RLS e storico, poi in produzione prima di distribuire il frontend. Non rimuove collegamenti storici.
