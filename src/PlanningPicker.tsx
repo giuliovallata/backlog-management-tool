@@ -4,12 +4,11 @@ import { formatEstimateMinutes, orderedChildren, priorityLabels, sortActivities,
 import { descriptionSections, manualPlanningIssue, planningImpact } from './planning'
 import { entriesForSprint, sprintMetrics, type Sprint, type SprintActivity, type SprintMetrics } from './sprint'
 
-export default function PlanningPicker({ sprint, activities, links, metrics, refresh, report, openActivity }: {
+export default function PlanningPicker({ sprint, activities, links, metrics, refresh, report, openActivity, opened, onOpenedChange }: {
   sprint: Sprint; activities: Activity[]; links: SprintActivity[]; metrics: SprintMetrics;
-  refresh: () => Promise<void>; report: (message: string) => void; openActivity: (activity: Activity) => void
+  refresh: () => Promise<void>; report: (message: string) => void; openActivity: (activity: Activity) => void; opened: boolean; onOpenedChange: (opened: boolean) => void
 }) {
   const [search, setSearch] = useState('')
-  const [opened, setOpened] = useState(false)
   const [expanded, setExpanded] = useState<Set<string>>(new Set())
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [outcomes, setOutcomes] = useState<Record<string, string>>({})
@@ -101,7 +100,7 @@ export default function PlanningPicker({ sprint, activities, links, metrics, ref
     } catch (cause) { report(cause instanceof Error ? cause.message : 'Aggiornamento della pianificazione non riuscito; controlla la sincronizzazione.') }
     finally { setBusy(false) }
   }
-  return <section className="planning"><header className="planning-header"><div><h2>Aggiungi dal Product Backlog</h2>{selected.size > 0 && <p>{selected.size} {selected.size === 1 ? 'attività selezionata' : 'attività selezionate'}</p>}</div><button type="button" className="secondary" aria-expanded={opened} aria-controls="planning-content" onClick={() => setOpened(value => !value)}>{opened ? 'Comprimi sezione' : 'Espandi sezione'}</button></header>
+  return <section className="planning"><header className="planning-header"><div><h2>Aggiungi dal Product Backlog</h2>{selected.size > 0 && <p>{selected.size} {selected.size === 1 ? 'attività selezionata' : 'attività selezionate'}</p>}</div><button type="button" className="secondary" aria-expanded={opened} aria-controls="planning-content" onClick={() => onOpenedChange(!opened)}>{opened ? 'Comprimi sezione' : 'Espandi sezione'}</button></header>
     <div id="planning-content" className="planning-content" hidden={!opened}>
     <p>Seleziona Story, Task e Subtask singolarmente. La pianificazione manuale richiede una stima; il Subtask richiede la Story nello stesso Sprint e non aumenta SP o ore dei Task indipendenti.</p>
     <label>Cerca attività<input type="search" value={search} onChange={event => setSearch(event.target.value)} placeholder="Titolo o descrizione"/></label>

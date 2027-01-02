@@ -220,3 +220,34 @@
 .activity-kr-picker>p,.activity-kr-picker>.actions{margin:.5rem 0}
 
 @media(max-width:650px){.topbar nav{flex-wrap:wrap}}
+
+/* Sprint Backlog: spazio alla board, strumenti secondari a richiesta. */
+.sprint-workspace{max-width:1480px;padding-top:1.35rem}
+.sprint-workspace .sprint-heading{align-items:center;margin-bottom:.75rem;gap:.8rem}
+.sprint-workspace .sprint-heading h1{font-size:clamp(1.35rem,2.4vw,2rem);margin:.2rem 0;overflow-wrap:anywhere}
+.sprint-workspace .sprint-heading p{margin:0;font-size:.8rem}
+.sprint-workspace .sprint-heading p.eyebrow{font-size:.7rem}
+.sprint-shortcuts{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:.4rem;flex-shrink:0}
+.sprint-shortcuts button,.sprint-tools-header .actions button{padding:.52rem .7rem;font-size:.82rem}
+.sprint-board,.sprint-tools,.sprint-utility,.sprint-picker-tools{scroll-margin-top:1rem}
+.sprint-board:focus-visible,.sprint-tools:focus-visible,.sprint-utility:focus-visible,.sprint-picker-tools:focus-visible{outline:2px solid var(--line-2563eb);outline-offset:3px;border-radius:10px}
+.sprint-workspace .kanban-hint{margin:.65rem 0 .45rem;font-size:.75rem}
+.sprint-workspace .kanban{margin:.35rem 0 1.5rem}
+.sprint-workspace .kanban-column{min-height:12rem}
+.sprint-capacity-warning{padding:.55rem .75rem;margin:.5rem 0;font-size:.82rem}
+.sprint-tools{border-top:1px solid var(--line-cbd5e1);padding-top:1rem}
+.sprint-tools-header{display:flex;align-items:center;justify-content:space-between;gap:.8rem;margin-bottom:.8rem}
+.sprint-tools-header h2{font-size:1.1rem;font-weight:750;margin:0}
+.sprint-tools-header .actions{margin:0;flex-wrap:wrap}
+.sprint-back-to-board{font-size:.78rem;padding:.25rem 0}
+.sprint-utility-list{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:.65rem}
+.sprint-utility{background:var(--bg-fff);border:1px solid var(--line-e2e8f0);border-radius:11px;padding:.65rem .85rem;min-width:0}
+.sprint-utility>summary{cursor:pointer;font-size:.9rem;font-weight:700;min-height:2rem;padding:.35rem 0;overflow-wrap:anywhere}
+.sprint-utility>summary:focus-visible{outline:2px solid var(--line-2563eb);outline-offset:3px;border-radius:4px}
+.sprint-utility[open],.sprint-picker-tools:has(.planning-content:not([hidden])){grid-column:1/-1}
+.sprint-utility .daily-focus,.sprint-utility .sprint-replan,.sprint-utility .metrics{margin:.5rem 0 .2rem}
+.sprint-picker-tools .planning{margin:0;padding:.65rem .85rem;border-radius:11px;gap:.65rem}
+.sprint-picker-tools .planning h2{font-size:.9rem}
+.sprint-picker-tools .planning-header button{padding:.45rem .65rem;font-size:.8rem}
+@media(max-width:900px){.sprint-shortcuts{flex-shrink:1}.sprint-workspace .sprint-heading{align-items:flex-start}}
+@media(max-width:700px){.sprint-workspace{padding-top:.85rem}.sprint-shortcuts{justify-content:flex-start;gap:.3rem}.sprint-shortcuts button{font-size:.76rem;padding:.42rem .52rem}.sprint-tools-header{flex-direction:column;align-items:flex-start}.sprint-tools-header .actions{justify-content:flex-start}.sprint-utility-list{grid-template-columns:1fr}.sprint-workspace .kanban-column{min-height:7rem}.sprint-workspace .kanban-hint{font-size:.72rem}}

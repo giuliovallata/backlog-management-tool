@@ -364,3 +364,11 @@ Il Product Backlog non mostra le Story e i Task assegnati allo Sprint attivo, co
 Verifica Preview e smoke test: aggiungi una Story Ready e un Task nello Sprint, verifica che scompaiano dalla lista Product Backlog e siano nello Sprint Backlog; rimuovili e verifica il rientro. Ripeti offline e dopo sincronizzazione; verifica riordino, gerarchia e conteggi. Verifica che la sola bozza di Planning non nasconda attività e che lo storico rimanga accessibile.
 
 Verifiche locali 0.2.3: lint, typecheck, 119/119 unit test, suite SQL/RLS/RPC/upgrade/concorrenza su PostgreSQL isolato, 83/83 scenari E2E distinti (81 nella suite completa, due ripetuti con locator circoscritti al dialogo, più ripetizione del nuovo scenario), build PWA e Pages Functions. Rimane il precedente avviso Vite per la dimensione del bundle. Test su dispositivi reali e servizio ospitato restano manuali.
+
+### Aggiornamento 0.2.4 — Kanban prioritaria
+
+La board dello Sprint attivo segue direttamente Goal e periodo. Le scorciatoie aprono Daily Focus, la selezione delle attività o la zona Strumenti Sprint sotto la Kanban. I riepiloghi e le funzioni secondarie sono espandibili, chiusi inizialmente; Review, Planning e Configura conservano le proprie procedure esplicite. Gli avvisi di capacità superata restano visibili. Su mobile la Kanban conserva le colonne a sezioni verticali; su desktop sfrutta una larghezza maggiore. Non cambia la logica di assegnazione, WIP, timer, offline o storico.
+
+Checklist Preview: apri Sprint Backlog su desktop e Android in tema chiaro e scuro, verifica che sia subito visibile la Kanban; espandi e comprimi Daily Focus, capacità, ripianificazione e selezione attività; verifica scorciatoie, ritorno alla board, conferme di Review/Planning, drag, cambio stato e sincronizzazione offline. Nessuna migrazione.
+
+Verifiche locali 0.2.4: lint, typecheck, 119/119 unit test, suite SQL/RLS/RPC/upgrade, concorrenza e ripristino su PostgreSQL 17 isolato, 85/85 scenari E2E distinti con API simulate (84 passati nella suite iniziale; ripetizione mirata di sei scenari passata, inclusa Retrospective offline dopo attesa esplicita della finalizzazione locale prima della ricarica), build PWA e Pages Functions. Permane l'avviso Vite per la dimensione del bundle. Restano le prove manuali su dispositivo reale e Preview.
