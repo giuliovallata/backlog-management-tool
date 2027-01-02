@@ -229,8 +229,6 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
       </div>}
       {hiddenWip && hiddenActivity && <div className="kanban-hidden-wip"><span><span className="timer-dot"/> In Progress fuori dalle colonne: <strong>{hiddenWip.title}</strong></span><button type="button" className="secondary" aria-label={`Apri attività In Progress ${hiddenWip.title}`} onClick={() => openActivity(hiddenActivity)}>Apri attività</button></div>}
       {!cards.length && <p className="kanban-empty">{storyId || krId ? 'Nessuna attività operativa per i filtri selezionati.' : 'Nessuna attività operativa nello Sprint.'}{selectedStory && !selectedStory.plannedChildren.length && ' Apri la Story per gestire i Subtask.'}</p>}
-      {cards.some(entry => !plannedIds.has(entry.id)) && <p className="kanban-hint">I Subtask Da pianificare appartengono alle Story dello Sprint, ma non sono ancora conteggiati nel piano. Apri la scheda per pianificarli.</p>}
-      <p className="kanban-hint">Trascina una scheda in un’altra colonna. Su touch, tieni premuto prima di trascinare. Per la tastiera, usa Cambia stato nella scheda.</p>
     </>}
     <DndContext sensors={sensors} accessibility={accessibility} collisionDetection={pointerWithin} autoScroll={{ acceleration: 20, interval: 5, threshold: { x: 0.2, y: 0.3 } }} onDragStart={() => { lastDragAt.current = Date.now() }} onDragCancel={() => { lastDragAt.current = Date.now() }} onDragEnd={finishDrag}>
       <section className="kanban" aria-label="Kanban dello Sprint">{(['todo','in_progress','blocked','done'] as Status[]).map(status => <KanbanColumn status={status} count={cards.filter(entry => entry.status === status).length} key={status}>
@@ -238,6 +236,10 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
           <KanbanCard key={entry.id} entry={entry} activity={activities.find(item => item.id === entry.id)} dueDate={sprint.closed_at ? historicalActivities.get(entry.id)?.due_date : activities.find(item => item.id === entry.id)?.due_date} entries={entries} sessions={shownSessions} activities={activities} strategy={strategy} now={now} closed={Boolean(sprint.closed_at)} unplanned={!plannedIds.has(entry.id)} busy={busy} lastDragAt={lastDragAt} openActivity={openActivity} remove={remove} changeStatus={changeStatus}/>)}
       </KanbanColumn>)}</section>
     </DndContext>
+    {!sprint.closed_at && <div className="kanban-help">
+      {cards.some(entry => !plannedIds.has(entry.id)) && <p className="kanban-hint">I Subtask Da pianificare appartengono alle Story dello Sprint, ma non sono ancora conteggiati nel piano. Apri la scheda per pianificarli.</p>}
+      <p className="kanban-hint">Trascina una scheda in un’altra colonna. Su touch, tieni premuto prima di trascinare. Per la tastiera, usa Cambia stato nella scheda.</p>
+    </div>}
   </div>
   const board = <div className="sprint-board" ref={boardRef} tabIndex={-1} role="group" aria-label="Area operativa dello Sprint">
     {activeView && <div className="sprint-view-switch" role="group" aria-label="Vista Sprint Backlog"><button type="button" className="secondary" aria-pressed={boardMode === 'kanban'} onClick={() => updateBoard({mode:'kanban'})}>Kanban</button><button type="button" className="secondary" aria-pressed={boardMode === 'program'} onClick={() => updateBoard({mode:'program'})}>Program Board <small>{program.results.length}</small></button></div>}

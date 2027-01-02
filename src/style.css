@@ -297,3 +297,11 @@
 @media (min-width:901px) and (max-width:1190px){.sprint-board-layout.with-stories .kanban{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:900px){.sprint-board-layout.with-stories{display:block}.sprint-board-layout.has-stories:not(.with-stories) .sprint-story-panel{max-width:none}.sprint-story-panel{margin-bottom:.55rem}.sprint-story-list{max-height:45vh}.program-objective-progress{text-align:left}.story-card-actions button{min-height:44px}.program-kr-grid{grid-template-columns:1fr}}
 @media(max-width:650px){.sprint-view-switch{display:grid;grid-template-columns:1fr 1fr}.kanban-filter-bar label{max-width:100%;width:100%}.program-objective{padding:.55rem}.program-kr-card{padding:.65rem}.program-contributors-heading button{min-height:44px}.program-objective-header h3{font-size:1rem}}
+
+/* La guida alla Kanban segue le colonne, con comandi compatti ma accessibili su mobile. */
+.sprint-workspace .kanban-help{margin:-.75rem 0 1rem}
+@media(max-width:700px){
+  .sprint-workspace{padding-top:.55rem}
+  .sprint-workspace .sprint-heading{margin-bottom:.4rem;gap:.45rem}
+  .sprint-view-switch{margin:.3rem 0 .4rem}
+}
