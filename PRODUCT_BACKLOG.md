@@ -44,5 +44,7 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 - Incremento 12 — Retrospective obbligatoria dopo Review e prima di nuova attivazione; compatibilità legacy, bozza manuale/offline, analisi deterministica di capacità, ore effettive, SP e imprevisti; tre domande qualitative una alla volta, AI facoltativa. Una sola azione di miglioramento corrente per owner, Task con problema, azione, risultato atteso, criterio verifica, candidato prossimo Planning senza inserimento automatico; valutazione manuale successiva efficace/parziale/inefficace/non valutabile, mantenimento o sostituzione esplicita, storico immutabile, finalizzazione atomica. Dettagli INCREMENT_12.md.
 - Notifiche solo per eventi importanti; dashboard analisi e storico. Backup/esportazione da dettagliare.
 
+- Incremento 13 — Usabilità quotidiana: tema scuro, campi AC separati, link ai KR durante lo Sprint, avanzamento Review, allineamento checkbox Retro e creazione Subtask dalla Story (US15.1–US15.6). Dettagli INCREMENT_13.md.
+
 ## Stato e pianificazione
-Incrementi 1–11 rilasciati e approvati: baseline 0.1.9 su main, merge PR #30 commit c342751, migrazioni fino a 00015, Issue #29 chiusa. Incremento 12 autorizzato (Issue #31), specifica INCREMENT_12.md, branch increment-12, candidata 0.2.0. Ricorrenze, notifiche, analytics e previsione storica della durata delle singole Story restano futuri.
+Incrementi 1–12 approvati e rilasciati: baseline 0.2.0 su main (merge PR #32), migrazioni fino a 00016. Incremento 13 autorizzato nelle sei migliorie raccolte dopo l'uso di 0.2.0, branch increment-13, candidata 0.2.1. Ricorrenze, notifiche, analytics e previsione storica della durata delle singole Story restano futuri.

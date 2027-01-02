@@ -5,7 +5,7 @@ const token=`${Buffer.from(JSON.stringify({alg:'HS256',typ:'JWT'})).toString('ba
 const story={id:'30000000-0000-0000-0000-000000000151',owner_id:owner,title:'Story strategica',description:'',type:'story',parent_id:null,priority:'high',rank:1024,status:'todo',estimate_points:3,estimate_minutes:null,due_date:null,archived_at:null,legacy_wip:false,created_at:'',updated_at:'',sync_version:1}
 async function open(page: Page) {
   const state={nodes:[] as Record<string,unknown>[],links:[] as Record<string,unknown>[],activities:[story] as Array<typeof story>,updates:[] as Record<string,unknown>[],
-    changes:[] as Record<string,unknown>[],ops:[] as string[],receipts:new Set<string>(),assistantTurn:null as unknown,assistantCalls:0}
+    sprints:[] as Record<string,unknown>[],sprintLinks:[] as Record<string,unknown>[],changes:[] as Record<string,unknown>[],ops:[] as string[],receipts:new Set<string>(),assistantTurn:null as unknown,assistantCalls:0}
   await page.route('https://example.supabase.co/**',async route=>{
     const path=new URL(route.request().url()).pathname
     const reply=(body:unknown)=>route.fulfill({status:200,contentType:'application/json',body:JSON.stringify(body),headers:{'access-control-allow-origin':'*'}})
@@ -13,7 +13,9 @@ async function open(page: Page) {
     if(path==='/auth/v1/user')return reply(user)
     if(path==='/rest/v1/rpc/is_authorized')return reply(true)
     if(path==='/rest/v1/activities')return reply(state.activities)
-    if(path==='/rest/v1/sprints'||path==='/rest/v1/sprint_activities'||path==='/rest/v1/time_sessions')return reply([])
+    if(path==='/rest/v1/sprints')return reply(state.sprints)
+    if(path==='/rest/v1/sprint_activities')return reply(state.sprintLinks)
+    if(path==='/rest/v1/time_sessions')return reply([])
     if(path==='/rest/v1/strategic_nodes')return reply(state.nodes)
     if(path==='/rest/v1/strategic_links')return reply(state.links)
     if(path==='/rest/v1/strategic_updates')return reply(state.updates)
@@ -447,4 +449,30 @@ test('archiviazione conserva la visione nello storico e richiede riattivazione',
   page.once('dialog',dialog=>dialog.accept())
   await page.getByRole('dialog',{name:'Modifica Visione'}).getByRole('button',{name:'Riattiva'}).click()
   await expect.poll(()=>state.nodes[0]?.archived_at).toBeNull()
+})
+
+test('Incremento 13: aggiungi KR dalla scheda Kanban anche offline',async({page,context})=>{
+  const state=await open(page)
+  const {krOne,krTwo}=seedNodes(state)
+  const sprintId='60000000-0000-0000-0000-000000000001'
+  state.sprints.push({id:sprintId,owner_id:owner,starts_on:'2026-01-05',ends_on:'2026-01-11',goal:'Goal',capacity_minutes:480,capacity_sp:5,closed_at:null,closed_metrics:null,created_at:'',updated_at:'',sync_version:1,lifecycle_state:'active'})
+  state.sprintLinks.push({sprint_id:sprintId,activity_id:story.id,owner_id:owner,added_at:'',closed_snapshot:null})
+  await page.reload()
+  await page.getByRole('button',{name:'Sprint',exact:true}).click()
+  await page.getByRole('button',{name:'Apri dettaglio Story strategica'}).click()
+  const editor=page.getByRole('dialog',{name:'Modifica attività'})
+  await expect(editor.getByText('Puoi collegare o scollegare Key Result anche durante lo Sprint attivo.')).toBeVisible()
+  await page.evaluate(()=>navigator.serviceWorker.ready)
+  await context.setOffline(true)
+  await editor.getByLabel('Seleziona Objective corrente → KR consegne').check()
+  await editor.getByLabel('Seleziona Objective corrente → KR qualità').check()
+  page.once('dialog',dialog=>dialog.accept())
+  await editor.getByRole('button',{name:'Conferma collegamenti (2)'}).click()
+  await expect(editor.locator('.kr-label')).toHaveCount(2)
+  expect(state.links).toHaveLength(0)
+  await editor.getByRole('button',{name:'Chiudi'}).click()
+  await expect(page.locator('.kanban-card').filter({hasText:'Story strategica'}).locator('.kr-label')).toHaveCount(2)
+  await context.setOffline(false)
+  await expect.poll(()=>state.links.map(link=>link.kr_id).sort()).toEqual([krOne.id,krTwo.id].sort())
+  expect(state.sprintLinks).toHaveLength(1)
 })

@@ -16,7 +16,12 @@ import { version as appVersion } from '../package.json'
 import { transitionConfirmation, useTransitionConfirmation } from './TransitionConfirmation'
 import StrategicLabels from './StrategicLabels'
 import RefinementPanel from './RefinementPanel'
-import { readyIssue } from './readiness'
+import { descriptionSections, readyIssue } from './readiness'
+import { useActivityDescription } from './activityDescription'
+import { ActivityDescriptionFields } from './ActivityDescriptionFields'
+import SubtaskCreator from './SubtaskCreator'
+import ThemeToggle from './ThemeToggle'
+import { useThemePreference } from './theme'
 import { activeCandidates } from './review'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
@@ -24,6 +29,8 @@ function AppInfo() { return <details className="app-info"><summary>Informazioni 
 
 function Editor({ activity, stories, sessions, allActivities, strategy, ownerId, activeSprint, links, onClose, onSaved, onStatusChange, onMembershipChange, onArchive }: { activity: Activity | null; stories: Activity[]; sessions: TimeSession[]; allActivities: Activity[]; strategy: StrategySnapshot; ownerId: string; activeSprint: Sprint | undefined; links: SprintActivity[]; onClose: () => void; onSaved: () => Promise<void>; onStatusChange: (activity: Activity, status: Status) => Promise<boolean>; onMembershipChange: (activity: Activity, action: 'add' | 'remove') => Promise<string>; onArchive: (activity: Activity) => Promise<boolean> }) {
   const [form, setForm] = useState<ActivityInput>(activity ? { title: activity.title, description: activity.description, type: activity.type, parent_id: activity.parent_id, priority: activity.priority, status: activity.status, estimate_points: activity.estimate_points, estimate_minutes: activity.estimate_minutes, due_date: activity.due_date } : blank)
+  const description = useActivityDescription(form.description,form.type)
+  const [creatingSubtask, setCreatingSubtask] = useState(false)
   const [estimateHours, setEstimateHours] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(Math.floor(activity.estimate_minutes / 60)))
   const [estimateMinutePart, setEstimateMinutePart] = useState(activity?.estimate_minutes === null || activity?.estimate_minutes === undefined ? '' : String(activity.estimate_minutes % 60))
   const [hoursDirty, setHoursDirty] = useState(false)
@@ -71,7 +78,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         ? { points: form.estimate_points, error: null }
         : parseStoryPoints(pointsText)
     if (parsedPoints.error) { setError(parsedPoints.error); return }
-    const input = { ...form, estimate_points: parsedPoints.points, estimate_minutes: parsedHours.minutes }
+    const input = { ...form, description: description.description, estimate_points: parsedPoints.points, estimate_minutes: parsedHours.minutes }
     const message = validateActivity(input, stories)
     if (message) { setError(message); return }
     setBusy(true); setError('')
@@ -82,15 +89,23 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
     catch (cause) { setError(cause instanceof Error ? cause.message : 'Salvataggio non riuscito') }
     finally { setBusy(false) }
   }
+  if (creatingSubtask && activity) return <div className="overlay">
+    <section className="sheet" role="dialog" aria-modal="true" aria-label="Nuovo Subtask">
+      <header className="sheet-header"><h2>Nuovo Subtask</h2><button className="quiet" type="button" aria-label="Torna alla Story" onClick={()=>setCreatingSubtask(false)}>←</button></header>
+      <SubtaskCreator parent={activity} ownerId={ownerId} stories={stories} refresh={onSaved} onClose={()=>setCreatingSubtask(false)}/>
+    </section>
+  </div>
   return <div className="overlay" onMouseDown={event => { if (event.target === event.currentTarget) onClose() }}>
     <section className="sheet" role="dialog" aria-modal="true" aria-label={activity ? 'Modifica attività' : 'Nuova attività'}>
       <header className="sheet-header"><h2>{activity ? 'Modifica attività' : 'Nuova attività'}</h2><button className="quiet" type="button" onClick={onClose} aria-label="Chiudi">✕</button></header>
       <form onSubmit={submit} className="form">
         <label>Titolo *<input autoFocus maxLength={200} required value={form.title} onChange={event => patch({ title: event.target.value })}/></label>
-        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setEstimateHours(''); setEstimateMinutePart(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
+        <label>Tipo<select value={form.type} onChange={event => { const type = event.target.value as ActivityType; description.changeType(type); patch({ type, parent_id: null, estimate_points: null, estimate_minutes: null }); setEstimateHours(''); setEstimateMinutePart(''); setHoursDirty(true); setPointsText(''); setPointsDirty(true) }}>
           {Object.entries(typeLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label>
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
-        <label>Descrizione<textarea rows={5} value={form.description} onChange={event => patch({ description: event.target.value })}/></label>
+        <ActivityDescriptionFields type={form.type} value={description}/>
+        {activity && activity.type === 'story' && form.type === 'story' && !activity.archived_at && <section className="editor-subtasks"><h3>Subtask ({orderedChildren(allActivities,activity.id).length})</h3><button type="button" className="secondary" disabled={busy} onClick={()=>setCreatingSubtask(true)}>+ Aggiungi Subtask</button>{orderedChildren(allActivities,activity.id).map(child=><p key={child.id}>{child.title} · {statusLabels[child.status]}{child.estimate_minutes !== null && ` · ${formatEstimateMinutes(child.estimate_minutes)}`}</p>)}</section>}
+        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved} inActiveSprint={included}/>}
         <div className="form-grid"><label>Priorità<select value={form.priority} onChange={event => patch({ priority: event.target.value as Priority })}>{priorities.map(priority => <option value={priority} key={priority}>{priorityLabels[priority]}</option>)}</select></label>
         <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
@@ -100,7 +115,6 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
           <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
         </section>}
-        {activity && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved}/>}
         <section className="editor-membership"><h3>Sprint attivo</h3>
           {!activity ? <p>Salva l’attività prima di pianificarla.</p> : activity.archived_at ? <p>Attività archiviata: appartenenza non modificabile.</p> : !activeSprint ? <p>Nessuno Sprint attivo. Creane o attivane uno prima di pianificare.</p> : <><p>{included ? 'Attività presente nello Sprint attivo.' : 'Attività fuori dallo Sprint attivo.'} L’azione usa la stima già salvata; salva prima eventuali modifiche.</p>
             <button type="button" className="secondary" disabled={busy} onClick={() => void changeMembership()}>{included ? 'Rimuovi dallo Sprint' : 'Aggiungi allo Sprint'}</button></>}
@@ -115,6 +129,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
 }
 
 export default function App() {
+  const theme = useThemePreference()
   const { request: requestTransitionConfirmation, dialog: transitionDialog } = useTransitionConfirmation()
   const transitionPending=useRef(false)
   const [user, setUser] = useState<User | null>(null)
@@ -299,7 +314,7 @@ export default function App() {
   }
   if (!configured) return <main className="center"><h1>Configurazione necessaria</h1><p>Imposta VITE_SUPABASE_URL e VITE_SUPABASE_PUBLISHABLE_KEY (oppure la chiave anon legacy). Consulta il README.</p></main>
   if (checking) return <main className="center">Verifica accesso…</main>
-  if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form><AppInfo/></div></main>
+  if (!user) return <main className="center"><div className="login"><div className="eyebrow">BACKLOG PERSONALE</div><h1>Accedi</h1><p>Usa l’account autorizzato per visualizzare le tue attività.</p>{!onlineHint && <p>Per il primo accesso o una sessione scaduta serve la connessione. I dati locali degli account già inizializzati restano conservati fino a una nuova autenticazione con lo stesso account.</p>}<form onSubmit={login}><label>Email<input type="email" autoComplete="username" required value={email} onChange={event => setEmail(event.target.value)}/></label><label>Password<input type="password" autoComplete="current-password" required value={password} onChange={event => setPassword(event.target.value)}/></label>{error && <p className="error" role="alert">{error}</p>}<button disabled={loginBusy || !onlineHint}>{loginBusy ? 'Accesso…' : 'Accedi'}</button></form><ThemeToggle {...theme}/><AppInfo/></div></main>
   const visible = items.filter(item => !item.archived_at)
   const stories = visible.filter(item => item.type === 'story')
   const legacy = visible.filter(item => item.legacy_wip)
@@ -318,7 +333,7 @@ export default function App() {
       <div className="card-row"><button type="button" className="card-open" aria-label={`Apri dettaglio ${item.title}`} onClick={() => setEditor(item)}>
         <span className="badges"><span>{typeLabels[item.type]}</span>{item.type === 'story' && <span className={readyIssue(item) ? 'not-ready-badge' : 'ready-badge'}>{readyIssue(item) ? 'Da rifinire' : 'Ready'}</span>}{item.status !== 'todo' && <span>{statusLabels[item.status]}</span>}{item.estimate_points !== null && <span>{item.estimate_points} SP</span>}{item.estimate_minutes !== null && <span>{formatEstimateMinutes(item.estimate_minutes)}</span>}{candidate && <span className="carryover-badge">Candidato Planning · {sourceSprint?.goal || sourceSprint?.starts_on || 'Sprint precedente'}</span>}{retroImprovement&&<span className="carryover-badge">Miglioramento Retro · Sprint {sprints.find(row=>row.id===retroImprovement.source_sprint_id)?.starts_on??retroImprovement.source_sprint_id}</span>}</span>
         <span className="card-title" role="heading" aria-level={3}>{item.title}</span><StrategicLabels activity={item} strategy={strategy}/>
-        {item.description && <span className="description">{item.description}</span>}{item.due_date && <span className="card-due">Scadenza {item.due_date}</span>}
+        {(item.type === 'story' ? descriptionSections(item.description).summary : item.description) && <span className="description">{item.type === 'story' ? descriptionSections(item.description).summary : item.description}</span>}{item.due_date && <span className="card-due">Scadenza {item.due_date}</span>}
       </button><div className="card-actions">
         {item.type === 'story' && children.length > 0 && <button type="button" className="quiet story-toggle" aria-label={`${expanded ? 'Comprimi' : 'Espandi'} ${item.title}`} aria-expanded={expanded} onClick={() => setExpandedStories(previous => expanded ? previous.filter(id => id !== item.id) : [...previous, item.id])}>{expanded ? '▾' : '▸'} {children.length}</button>}
         <button type="button" className="quiet" aria-label={`Sposta su ${item.title}`} disabled={busyId !== null || index === 0} onClick={() => void move(item, -1)}>↑</button>
@@ -327,7 +342,7 @@ export default function App() {
       {expanded && children.length > 0 && <div className="subtask-list">{children.map((child, childIndex) => backlogCard(child, childIndex, children))}</div>}
     </article>
   }
-  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => navigate('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => navigate('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => navigate('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => navigate('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><button className="secondary" onClick={() => { if (refinementOpen && refinementDirty && !window.confirm('La bozza di Refinement contiene modifiche non salvate. Uscire e scartarle?')) return; if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
+  return <div className="app"><header className="topbar"><div><div className="eyebrow">WORKSPACE PERSONALE</div><strong>Backlog Management Tool</strong></div><nav aria-label="Sezioni"><button className={view === 'sprint' ? '' : 'quiet'} onClick={() => navigate('sprint')}>Sprint</button><button className={view === 'product' ? '' : 'quiet'} onClick={() => navigate('product')}>Product Backlog</button><button className={view === 'strategy' ? '' : 'quiet'} onClick={() => navigate('strategy')}>Obiettivi</button><button className={view === 'history' ? '' : 'quiet'} onClick={() => navigate('history')}>Storico</button></nav><button onClick={() => setAssistantOpen(true)}>Assistente AI</button><ThemeToggle {...theme}/><button className="secondary" onClick={() => { if (refinementOpen && refinementDirty && !window.confirm('La bozza di Refinement contiene modifiche non salvate. Uscire e scartarle?')) return; if (syncStatus.pending && !window.confirm(`${syncStatus.pending} modifiche non sono ancora sincronizzate. Uscire comunque? Restano sul dispositivo per questo account.`)) return; void supabase?.auth.signOut({ scope: 'local' }).finally(() => { offlineClient?.lock(); setUser(null); setItems([]); setAssistantOpen(false) }) }}>Esci</button></header>
     {pwaAvailable && <div className="update-banner" role="status">Nuova versione disponibile. {pwaDismissed ? <button className="quiet" onClick={() => setPwaDismissed(false)}>Mostra aggiornamento</button> : <><button disabled={Boolean(editor) || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing' || refinementDirty} onClick={() => void activatePwaUpdate().catch(cause => setError(cause instanceof Error ? cause.message : 'Aggiornamento non riuscito'))}>Aggiorna ora</button><button className="quiet" onClick={() => setPwaDismissed(true)}>Più tardi</button>{(editor || assistantOpen || assistantWorking || busyId!==null || syncStatus.phase==='syncing' || refinementDirty) && <span>Concludi l’attività in corso prima di aggiornare.</span>}</>}</div>}
     <div className="sync-indicator" role="status">{syncStatus.phase === 'syncing' ? 'Sincronizzazione in corso' : syncStatus.phase === 'offline' ? 'Offline' : syncStatus.phase === 'conflict' ? 'Conflitto da risolvere' : syncStatus.phase === 'error' ? 'Errore di sincronizzazione' : 'Online'}{syncStatus.pending > 0 && ` · ${syncStatus.pending} in attesa`}{syncStatus.lastSyncAt && ` · ultimo sync ${new Date(syncStatus.lastSyncAt).toLocaleString('it-IT')}`}{syncStatus.message && ` · ${syncStatus.message}`}</div>
     {offlineClient && <ConflictPanel client={offlineClient} report={setError} requestTransitionConfirmation={requestTransitionConfirmation}/>}

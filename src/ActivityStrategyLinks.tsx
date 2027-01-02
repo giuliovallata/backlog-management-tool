@@ -3,8 +3,8 @@ import { addStrategicLink, removeStrategicLink } from './api'
 import type { Activity } from './domain'
 import { availableCurrentKrs, currentQuarter, type StrategySnapshot } from './strategy'
 
-export default function ActivityStrategyLinks({ activity, strategy, refresh }: {
-  activity: Activity; strategy: StrategySnapshot; refresh: () => Promise<void>
+export default function ActivityStrategyLinks({ activity, strategy, refresh, inActiveSprint = false }: {
+  activity: Activity; strategy: StrategySnapshot; refresh: () => Promise<void>; inActiveSprint?: boolean
 }) {
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [busy, setBusy] = useState(false)
@@ -55,6 +55,8 @@ export default function ActivityStrategyLinks({ activity, strategy, refresh }: {
     finally { setBusy(false) }
   }
   return <section className="activity-strategy-links"><h3>Risultati strategici</h3>
+    {!inherited && !activity.archived_at && inActiveSprint && <p>Puoi collegare o scollegare Key Result anche durante lo Sprint attivo.</p>}
+    {active.size > 0 && <div className="kr-labels">{[...active].map(id=><span className="kr-label" key={id}>{strategy.nodes.find(node=>node.id===id)?.title ?? 'Key Result non disponibile'}</span>)}</div>}
     {inherited && <p>I Subtask ereditano i collegamenti della Story; modifica i link nella scheda della Story.</p>}
     {links.length === 0 ? <p>Nessun Key Result collegato.</p> : <details><summary>Collegamenti e storico ({links.length})</summary><ul>
       {links.map(link => {
