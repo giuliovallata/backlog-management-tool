@@ -15,7 +15,7 @@ import ReviewPanel from './ReviewPanel'
 import { krProgress, type StrategicNode } from './strategy'
 import SprintStoryPanel from './SprintStoryPanel'
 import SprintProgramBoard from './SprintProgramBoard'
-import { compareSprintEntries, filterOperationalEntries, NO_CURRENT_KR, operationalEntries, sprintProgram, sprintStoryGroups } from './sprintBoard'
+import { compareSprintEntries, filterOperationalEntries, NO_CURRENT_KR, visibleOperationalEntries, sprintProgram, sprintStoryGroups } from './sprintBoard'
 import SprintPlanningPanel from './SprintPlanningPanel'
 import SprintReplanPanel from './SprintReplanPanel'
 import RetroPanel,{RetroHistory} from './RetroPanel'
@@ -80,9 +80,9 @@ function KanbanColumn({ status, count, children }: { status: Status; count: numb
   </div>
 }
 
-function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, strategy, now, closed, busy, lastDragAt, openActivity, remove, changeStatus }: {
+function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, strategy, now, closed, unplanned, busy, lastDragAt, openActivity, remove, changeStatus }: {
   entry: SprintEntry; activity: Activity | undefined; dueDate: string | null | undefined; entries: SprintEntry[]; sessions: TimeSession[]; activities: Activity[];
-  strategy: StrategySnapshot; now: number; closed: boolean; busy: boolean; lastDragAt: { current: number };
+  strategy: StrategySnapshot; now: number; closed: boolean; unplanned: boolean; busy: boolean; lastDragAt: { current: number };
   openActivity: (activity: Activity) => void; remove: (entry: SprintEntry) => Promise<void>; changeStatus: (activity: Activity, status: Status) => Promise<boolean>
 }) {
   const [statusMenuOpen, setStatusMenuOpen] = useState(false)
@@ -94,6 +94,7 @@ function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, s
       onClick={event => { if (activity && (event.detail === 0 || Date.now() - lastDragAt.current > 400)) openActivity(activity) }}>
       <span className="badges"><span>{entry.type === 'story' ? 'User Story' : entry.type === 'task' ? 'Task' : 'Subtask'}</span><span>{priorityLabels[entry.priority]}</span><span>{entry.type === 'story' ? entry.estimate_points === null ? 'SP mancanti' : `${entry.estimate_points} SP` : entry.estimate_minutes === null ? 'Stima mancante' : formatEstimateMinutes(entry.estimate_minutes)}</span></span>
       <span className="kanban-title">{entry.title}</span>
+      {unplanned && <span className="not-ready-badge">Da pianificare</span>}
       <ActivityDueDate date={dueDate}/>
       {entry.parent_id && <span className="kanban-parent">↳ {entries.find(item => item.id === entry.parent_id)?.title ?? 'User Story'}</span>}
       {activity && <StrategicLabels activity={activity} strategy={strategy}/>}
@@ -101,7 +102,7 @@ function KanbanCard({ entry, activity, dueDate, entries, sessions, activities, s
       <KanbanTime entry={entry} sessions={sessions} activities={activities} now={now}/>
     </button>
     {!closed && activity && <>
-      <button type="button" className="kanban-remove" aria-label={`Rimuovi ${entry.title} dallo Sprint`} title="Rimuovi dallo Sprint" disabled={busy} onClick={() => void remove(entry)}>×</button>
+      {!unplanned && <button type="button" className="kanban-remove" aria-label={`Rimuovi ${entry.title} dallo Sprint`} title="Rimuovi dallo Sprint" disabled={busy} onClick={() => void remove(entry)}>×</button>}
       <button type="button" className="kanban-status" aria-label={`Cambia stato di ${entry.title}`} aria-expanded={statusMenuOpen} title="Cambia stato" disabled={busy} onClick={() => setStatusMenuOpen(previous => !previous)}>⇄</button>
       {statusMenuOpen && <div className="kanban-status-menu" role="group" aria-label={`Nuovo stato di ${entry.title}`}>
         {(['todo', 'in_progress', 'blocked', 'done'] as Status[]).filter(status => status !== entry.status).map(status =>
@@ -211,7 +212,8 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
   function updateBoard(changes: Partial<{ mode: 'kanban' | 'program'; storyId: string | null; krId: string | null }>) {
     setBoardSelection({ sprintId: sprint!.id, mode: boardMode, storyId, krId, ...changes })
   }
-  const cards = activeView ? filterOperationalEntries(operationalEntries(entries, groups), storyId, krId, program) : entries
+  const plannedIds = new Set(entries.map(entry => entry.id))
+  const cards = activeView ? filterOperationalEntries(visibleOperationalEntries(entries, groups, activities, ownerId), storyId, krId, program) : entries
   const hiddenWip = activeView ? entries.find(entry => entry.status === 'in_progress' && !cards.some(card => card.id === entry.id)) : undefined
   const hiddenActivity = hiddenWip && activities.find(activity => activity.id === hiddenWip.id)
   const selectedStory = groups.find(group => group.story.id === storyId)
@@ -227,12 +229,13 @@ export default function SprintPanel({ view, ownerId, activities, sprints, links,
       </div>}
       {hiddenWip && hiddenActivity && <div className="kanban-hidden-wip"><span><span className="timer-dot"/> In Progress fuori dalle colonne: <strong>{hiddenWip.title}</strong></span><button type="button" className="secondary" aria-label={`Apri attività In Progress ${hiddenWip.title}`} onClick={() => openActivity(hiddenActivity)}>Apri attività</button></div>}
       {!cards.length && <p className="kanban-empty">{storyId || krId ? 'Nessuna attività operativa per i filtri selezionati.' : 'Nessuna attività operativa nello Sprint.'}{selectedStory && !selectedStory.plannedChildren.length && ' Apri la Story per gestire i Subtask.'}</p>}
+      {cards.some(entry => !plannedIds.has(entry.id)) && <p className="kanban-hint">I Subtask Da pianificare appartengono alle Story dello Sprint, ma non sono ancora conteggiati nel piano. Apri la scheda per pianificarli.</p>}
       <p className="kanban-hint">Trascina una scheda in un’altra colonna. Su touch, tieni premuto prima di trascinare. Per la tastiera, usa Cambia stato nella scheda.</p>
     </>}
     <DndContext sensors={sensors} accessibility={accessibility} collisionDetection={pointerWithin} autoScroll={{ acceleration: 20, interval: 5, threshold: { x: 0.2, y: 0.3 } }} onDragStart={() => { lastDragAt.current = Date.now() }} onDragCancel={() => { lastDragAt.current = Date.now() }} onDragEnd={finishDrag}>
       <section className="kanban" aria-label="Kanban dello Sprint">{(['todo','in_progress','blocked','done'] as Status[]).map(status => <KanbanColumn status={status} count={cards.filter(entry => entry.status === status).length} key={status}>
         {cards.filter(entry => entry.status === status).sort(compareSprintEntries).map(entry =>
-          <KanbanCard key={entry.id} entry={entry} activity={activities.find(item => item.id === entry.id)} dueDate={sprint.closed_at ? historicalActivities.get(entry.id)?.due_date : activities.find(item => item.id === entry.id)?.due_date} entries={entries} sessions={shownSessions} activities={activities} strategy={strategy} now={now} closed={Boolean(sprint.closed_at)} busy={busy} lastDragAt={lastDragAt} openActivity={openActivity} remove={remove} changeStatus={changeStatus}/>)}
+          <KanbanCard key={entry.id} entry={entry} activity={activities.find(item => item.id === entry.id)} dueDate={sprint.closed_at ? historicalActivities.get(entry.id)?.due_date : activities.find(item => item.id === entry.id)?.due_date} entries={entries} sessions={shownSessions} activities={activities} strategy={strategy} now={now} closed={Boolean(sprint.closed_at)} unplanned={!plannedIds.has(entry.id)} busy={busy} lastDragAt={lastDragAt} openActivity={openActivity} remove={remove} changeStatus={changeStatus}/>)}
       </KanbanColumn>)}</section>
     </DndContext>
   </div>

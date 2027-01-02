@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { activityCreationOperations, plannedSubtaskEstimateIssue } from './activityCreation'
+import { activityCreationOperations } from './activityCreation'
 import type { ActivityInput } from './domain'
 import { applyOperation, makeOperation, type Snapshot } from './offline/model'
 import { entriesForSprint, productBacklogActivities, sprintMetrics, type Sprint } from './sprint'
-import { operationalEntries, sprintStoryGroups } from './sprintBoard'
+import { visibleOperationalEntries, sprintStoryGroups } from './sprintBoard'
 import { activity, child } from './test/sprintBoardFixtures'
 
 const parent = activity('parent')
@@ -30,7 +30,7 @@ describe('Creazione Subtask di una Story pianificata',()=>{
     const groups=sprintStoryGroups(entries,next.activities)
     expect(groups).toHaveLength(1)
     expect(groups[0]).toMatchObject({story:{id:parent.id},plannedChildren:[{id:'new'}],outsideIncomplete:1})
-    expect(operationalEntries(entries,groups).map(item=>item.id)).toEqual(['new'])
+    expect(visibleOperationalEntries(entries,groups,next.activities,'u').map(item=>item.id)).toEqual(['new','existing'])
     expect(productBacklogActivities(next.activities,next.sprints,next.links)).toEqual([])
     expect(next.sessions).toEqual([])
     expect(sprintMetrics(sprint,entries,[])).toMatchObject({planned_sp:3,independent_task_estimate_minutes:0})
@@ -47,9 +47,14 @@ describe('Creazione Subtask di una Story pianificata',()=>{
     expect(productBacklogActivities(next.activities,next.sprints,next.links).map(a=>a.id)).toContain('new')
     expect(activityCreationOperations(base,{...input,type:'task',parent_id:null},'u','task').map(op=>op.kind)).toEqual(['activity_create'])
   })
-  it('se la Story è nello Sprint, stima mancante produce un errore prima di creare il figlio',()=>{
+  it('crea anche senza stima e mostra il figlio senza alterare la pianificazione',()=>{
     const base=makeBase()
-    expect(()=>applyCreation(base,{...input,estimate_minutes:null})).toThrow(plannedSubtaskEstimateIssue)
+    const next=applyCreation(base,{...input,estimate_minutes:null})
+    const entries=entriesForSprint(sprint,next.links,next.activities)
+    expect(next.activities.find(a=>a.id==='new')).toMatchObject({estimate_minutes:null,status:'todo'})
+    expect(next.links).toEqual(base.links)
+    expect(sprintMetrics(sprint,entries,[]).total_count).toBe(1)
+    expect(visibleOperationalEntries(entries,sprintStoryGroups(entries,next.activities),next.activities,'u').map(a=>a.id)).toEqual(['existing','new'])
     expect(base.activities).toHaveLength(2)
     expect(base.links).toHaveLength(1)
   })

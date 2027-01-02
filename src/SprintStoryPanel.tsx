@@ -14,7 +14,7 @@ export function StoryDelivery({ group }: { group: StoryGroup }) {
     {total ? <><div className="story-delivery-line"><span>{completedChildren}/{total} Subtask Done nello Sprint</span><strong>{Math.round(completedChildren / total * 100)}%</strong></div>
       <progress value={completedChildren} max={total} aria-label={`Subtask completati di ${story.title} nello Sprint`}/></> : <span>Nessun Subtask pianificato nello Sprint</span>}
     {plannedChildren.some(child => child.status === 'in_progress' || child.status === 'blocked') && <span>{(['in_progress', 'blocked'] as const).map(status => { const count = plannedChildren.filter(child => child.status === status).length; return count ? `${count} ${statusLabels[status]}` : '' }).filter(Boolean).join(' · ')}</span>}
-    {outsideIncomplete > 0 && <span>{outsideIncomplete} Subtask da completare fuori Sprint</span>}
+    {outsideIncomplete > 0 && <span>{outsideIncomplete} Subtask da pianificare (fuori Sprint)</span>}
     {readyForVerification && <span className="story-verification">Da verificare · Acceptance Criteria</span>}
     {story.status === 'done' && !group.allChildrenDone && <span className="story-attention">Story Done con Subtask ancora incompleti</span>}
   </div>

@@ -1,4 +1,4 @@
-# Incremento 14 — Sprint Backlog operativo e Program Board (0.2.6 → 0.2.7)
+# Incremento 14 — Sprint Backlog operativo e Program Board (0.2.6 → 0.2.8)
 
 Baseline: main 0.2.5. Branch: increment-14. Nessuna nuova migrazione; usare le operazioni, i dati, i permessi e le ricevute già esistenti.
 
@@ -9,7 +9,7 @@ Rendere immediatamente visibile il lavoro eseguibile dello Sprint e il suo contr
 ### US16.1 — Kanban centrata sul lavoro eseguibile
 Come utente voglio vedere in Kanban soltanto i Task, i Subtask pianificati e le User Story senza Subtask attivi, per concentrarmi sul lavoro effettivo.
 - Le User Story con almeno un Subtask non archiviato sono rappresentate fuori dalle colonne nel pannello User Story; mantengono lo stato e l'appartenenza allo Sprint.
-- Si mostrano soltanto i Subtask realmente assegnati allo Sprint nella Kanban. I figli già esistenti fuori Sprint restano accessibili dalla scheda della Story e non vengono aggiunti implicitamente. Dal feedback Preview 0.2.7, un nuovo Subtask creato per una Story già assegnata allo Sprint attivo viene aggiunto allo stesso Sprint in To Do; stima manuale obbligatoria secondo le regole di pianificazione esistenti. Creazione e associazione sono accodate insieme in una transazione IndexedDB. Nessuna inclusione per Story fuori Sprint, Sprint Draft o storico.
+- Nella Kanban operativa compaiono i Subtask pianificati e tutti i figli incompleti non archiviati delle Story nello Sprint, anche con pannello Story chiuso. I figli non associati sono marcati Da pianificare; nessun inserimento implicito o conteggio nel piano. Un nuovo figlio stimato è associato in To Do tramite creazione e associazione accodate insieme in una transazione IndexedDB; senza stima viene creato e mostrato Da pianificare. Nessuna inclusione per Story fuori Sprint, Sprint Draft o storico.
 - Drag, menu Stato, WIP globale, timer, DoR, conferme e rimozione conservano le regole esistenti. Lo storico non cambia.
 
 ### US16.2 — Focus su una User Story
@@ -41,7 +41,7 @@ Come utente voglio capire quali attività contribuiscono ai KR, con dettaglio de
 Come utente voglio consultare entrambe le rappresentazioni da desktop e Android, in tema chiaro e scuro, anche offline.
 - Ogni vista deriva dallo stesso snapshot autorizzato; mostrare avviso dati locali/provvisori se offline, con coda o conflitti.
 - Conservare la queue PWA, WIP e timer, storici Review/Retro/Planning, criteri Ready, metriche Sprint, policy RLS e budget AI. Nessuna modifica alle migrazioni o integrazioni AI.
-- Versione 0.2.7 visibile; test di regressione e validazione Preview prima di un rilascio.
+- Versione 0.2.8 visibile; test di regressione e validazione Preview prima di un rilascio.
 
 ## Non compreso
 Modifiche alle formule KR, nuove metriche, gestione dipendenze/roadmap, chiusura automatica delle Story, nuove migrazioni o interventi su database remoto, release diretta in produzione.

@@ -1,7 +1,6 @@
 import ActivityDueDate from './ActivityDueDate'
 import { useEffect, useState } from 'react'
 import { createActivity, deleteActivity, offlineClient, reorderSubtasks, saveActivity } from './api'
-import { activeSprintForParent, plannedSubtaskEstimateIssue } from './activityCreation'
 import { askRefinement } from './assistant/client'
 import type { RefinementSuggestion } from './assistant/refinement'
 import { formatStoryPoints, orderedChildren, parseHoursMinutes, parseStoryPoints, priorityLabels, validateActivity, type Activity, type ActivityInput } from './domain'
@@ -81,7 +80,6 @@ export default function RefinementPanel({ activities, strategy, ownerId, links, 
       priority: current.priority, status: current.status, estimate_points: points.points, estimate_minutes: null, due_date: current.due_date }
     const storyError = validateActivity(storyInput, snapshot?.activities ?? [])
     if (storyError) { setError(storyError); return }
-    const plannedParent = snapshot && activeSprintForParent(snapshot, ownerId, current.id)
     const childInputs = new Map<string, ActivityInput>()
     for (const child of draft.children) {
       const estimate = parseHoursMinutes(child.hours, child.minutes)
@@ -93,7 +91,7 @@ export default function RefinementPanel({ activities, strategy, ownerId, links, 
       const input: ActivityInput = { title: child.title.trim(), description: child.description.trim(), type: 'subtask', parent_id: current.id,
         priority: existing?.priority ?? 'none', status: existing?.status ?? 'todo', estimate_points: null,
         estimate_minutes: estimate.minutes, due_date: existing?.due_date ?? null }
-      const issue = !existing && plannedParent && input.estimate_minutes === null ? plannedSubtaskEstimateIssue : validateActivity(input, snapshot?.activities ?? [])
+      const issue = validateActivity(input, snapshot?.activities ?? [])
       if (issue) { setError(`${child.title || 'Subtask'}: ${issue}`); return }
       childInputs.set(child.id, input)
     }

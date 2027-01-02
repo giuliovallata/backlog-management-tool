@@ -38,6 +38,16 @@ export function operationalEntries(entries: SprintEntry[], groups: StoryGroup[])
   return entries.filter(entry => !groupedIds.has(entry.id))
 }
 
+/** Live, unfinished children of a planned Story are operationally visible even before formal planning.
+ * Never use these extra entries for metrics, Review, history or automatic membership. */
+export function visibleOperationalEntries(entries: SprintEntry[], groups: StoryGroup[], activities: Activity[], ownerId: string): SprintEntry[] {
+  const planned = new Set(entries.map(entry => entry.id))
+  const parents = new Set(groups.map(group => group.story.id))
+  const extra = activities.filter(item => item.owner_id === ownerId && item.type === 'subtask' &&
+    !item.archived_at && item.status !== 'done' && item.parent_id !== null && parents.has(item.parent_id) && !planned.has(item.id))
+  return [...operationalEntries(entries, groups), ...extra]
+}
+
 export const NO_CURRENT_KR = 'no-current-kr'
 export type ProgramContributor = { entry: SprintEntry; group?: StoryGroup }
 export type ProgramResult = { kr: StrategicNode; contributors: ProgramContributor[]; hasWorkInProgress: boolean }
@@ -83,7 +93,7 @@ export function sprintProgram(entries: SprintEntry[], activities: Activity[], gr
 export function filterOperationalEntries(entries: SprintEntry[], storyId: string | null, krId: string | null, program: SprintProgram) {
   return entries.filter(entry => {
     if (storyId && entry.parent_id !== storyId) return false
-    const ids = program.currentKrIdsByActivity.get(entry.id)
+    const ids = program.currentKrIdsByActivity.get(entry.id) ?? (entry.type === 'subtask' && entry.parent_id ? program.currentKrIdsByActivity.get(entry.parent_id) : undefined)
     return !krId || (krId === NO_CURRENT_KR ? !ids?.size : ids?.has(krId))
   })
 }
