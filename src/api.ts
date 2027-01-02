@@ -5,6 +5,7 @@ import { changedActivityFields, type Snapshot, type OperationKind } from './offl
 import { OfflineClient } from './offline/client'
 import { availableCurrentKrs, type StrategicNode, type StrategySnapshot } from './strategy'
 import { readyIssue } from './readiness'
+import { activityCreationOperations } from './activityCreation'
 import type { ReviewContent, ReviewDraft, FinalReview, ReviewCandidate } from './review'
 import type { PlanningContent } from './sprintPlanning'
 import type { RetroContent } from './retrospective'
@@ -54,11 +55,11 @@ export async function saveActivity(input: ActivityInput, ownerId: string, id?: s
   }
 }
 export async function createActivity(input: ActivityInput, ownerId: string, id: string = crypto.randomUUID()): Promise<string> {
-  await requireClient().enqueue('activity_create', { id, owner_id: ownerId,
-    fields: { ...input, title: input.title.trim() } })
+  await requireClient().enqueueBatch(snapshot => activityCreationOperations(snapshot, input, ownerId, id))
   return id
 }
 export async function createActivityWithKrs(input: ActivityInput, ownerId: string, krIds: string[]): Promise<string> {
+  if (!krIds.length) return createActivity(input, ownerId)
   const client = requireClient()
   const available = availableCurrentKrs(client.snapshot().strategy ?? {nodes:[],strategicLinks:[],strategicUpdates:[]},ownerId)
   const ids = [...new Set(krIds)]

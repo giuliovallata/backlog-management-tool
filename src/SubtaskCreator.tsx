@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react'
 import { saveActivity } from './api'
+import { plannedSubtaskEstimateIssue } from './activityCreation'
 import { parseHoursMinutes, priorities, priorityLabels, validateActivity, type Activity, type ActivityInput, type Priority } from './domain'
 
-export default function SubtaskCreator({parent, ownerId, stories, refresh, onClose}: {
-  parent: Activity; ownerId: string; stories: Activity[]; refresh: () => Promise<void>; onClose: () => void
+export default function SubtaskCreator({parent, inActiveSprint, ownerId, stories, refresh, onClose}: {
+  parent: Activity; inActiveSprint: boolean; ownerId: string; stories: Activity[]; refresh: () => Promise<void>; onClose: () => void
 }) {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -19,7 +20,7 @@ export default function SubtaskCreator({parent, ownerId, stories, refresh, onClo
     const estimate = parseHoursMinutes(hours,minutes)
     if (estimate.error) { setError(estimate.error); return }
     const input:ActivityInput = {title,description,type:'subtask',parent_id:parent.id,priority,status:'todo',estimate_points:null,estimate_minutes:estimate.minutes,due_date:due || null}
-    const issue=validateActivity(input,stories)
+    const issue=inActiveSprint && input.estimate_minutes === null ? plannedSubtaskEstimateIssue : validateActivity(input,stories)
     if (issue) {setError(issue);return}
     setBusy(true);setError('')
     try { await saveActivity(input, ownerId) }
@@ -28,7 +29,7 @@ export default function SubtaskCreator({parent, ownerId, stories, refresh, onClo
     try { await refresh() } catch { /* The next normal refresh will display the queued Subtask. */ } finally { onClose() }
   }
   return <form className="form subtask-create" onSubmit={submit}>
-    <p>Collegato a <strong>{parent.title}</strong>. Il Subtask nasce in To Do nel Product Backlog e eredita i Key Result della Story.</p>
+    <p>Collegato a <strong>{parent.title}</strong>. {inActiveSprint ? 'Il Subtask sarà aggiunto automaticamente allo Sprint Backlog in To Do. Inserisci una stima in ore o minuti.' : 'Il Subtask nasce in To Do nel Product Backlog.'} Eredita i Key Result della Story.</p>
     <label>Titolo *<input autoFocus required maxLength={200} value={title} onChange={event=>setTitle(event.target.value)}/></label>
     <label>Descrizione<textarea rows={4} value={description} onChange={event=>setDescription(event.target.value)}/></label>
     <label>Priorità<select value={priority} onChange={event=>setPriority(event.target.value as Priority)}>{priorities.map(value=><option key={value} value={value}>{priorityLabels[value]}</option>)}</select></label>
