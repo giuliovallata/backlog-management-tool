@@ -170,13 +170,15 @@ export class OfflineClient {
 
   // Commit a related set of ordinary operations in one local IndexedDB transaction.
   // The server still processes the existing versioned, idempotent RPCs in order.
-  async enqueueBatch(operations: {kind: OperationKind; data: Record<string, unknown>}[]): Promise<void> {
-    if (!operations.length) return
+  async enqueueBatch(operations: {kind: OperationKind; data: Record<string, unknown>}[] | ((snapshot: Snapshot) => {kind: OperationKind; data: Record<string, unknown>}[])): Promise<void> {
+    if (Array.isArray(operations) && !operations.length) return
     const scope = this.scope, ownerId = this.ownerId
     if (!scope || !ownerId || !this.document?.initialized) throw new Error('Dati locali non inizializzati')
     const updated = await changeDocument(scope, ownerId, current => {
       if (!current.initialized) throw new Error('Dati locali non inizializzati')
-      for (const {kind,data} of operations) {
+      // A factory observes the same latest local snapshot that the transaction will modify.
+      const batch = typeof operations === 'function' ? operations(current.view) : operations
+      for (const {kind,data} of batch) {
         const op = makeOperation(current.view, kind, data)
         current.view = applyOperation(current.view, op)
         current.operations.push(op)

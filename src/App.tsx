@@ -24,6 +24,7 @@ import SubtaskCreator from './SubtaskCreator'
 import ThemeToggle from './ThemeToggle'
 import { useThemePreference } from './theme'
 import { activeCandidates } from './review'
+import { activeSprintForParent } from './activityCreation'
 
 const blank: ActivityInput = { title: '', description: '', type: 'story', parent_id: null, priority: 'none', status: 'todo', estimate_points: null, estimate_minutes: null, due_date: null }
 function AppInfo() { return <details className="app-info"><summary>Informazioni sull’app</summary><p>Versione {appVersion}</p></details> }
@@ -53,6 +54,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
   }, [activity, sessions, allActivities])
   const ownSessions = activity ? sessions.filter(session => session.activity_id === activity.id) : []
   const included = Boolean(activity && activeSprint && links.some(link => link.sprint_id === activeSprint.id && link.activity_id === activity.id))
+  const newSubtaskInSprint = !activity && form.type === 'subtask' && Boolean(activeSprintForParent({activities:allActivities,sprints:activeSprint ? [activeSprint] : [],links},ownerId,form.parent_id))
   async function changeMembership() {
     if (!activity) return
     setBusy(true); setError(''); setMembershipMessage('')
@@ -100,7 +102,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
   if (creatingSubtask && activity) return <div className="overlay">
     <section className="sheet" role="dialog" aria-modal="true" aria-label="Nuovo Subtask">
       <header className="sheet-header"><h2>Nuovo Subtask</h2><button className="quiet" type="button" aria-label="Torna alla Story" onClick={()=>setCreatingSubtask(false)}>←</button></header>
-      <SubtaskCreator parent={activity} ownerId={ownerId} stories={stories} refresh={onSaved} onClose={()=>setCreatingSubtask(false)}/>
+      <SubtaskCreator parent={activity} inActiveSprint={included} ownerId={ownerId} stories={stories} refresh={onSaved} onClose={()=>setCreatingSubtask(false)}/>
     </section>
   </div>
   return <div className="overlay" onMouseDown={event => { if (event.target === event.currentTarget && !busy) onClose() }}>
@@ -112,7 +114,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
           {Object.entries(typeLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select></label>
         {form.type === 'subtask' && <label>User Story *<select required value={form.parent_id ?? ''} onChange={event => patch({ parent_id: event.target.value || null })}><option value="">Seleziona una story</option>{stories.map(story => <option key={story.id} value={story.id}>{story.title}</option>)}</select></label>}
         {!activity && form.type!=='subtask' && <NewActivityKrPicker strategy={strategy} ownerId={ownerId} selected={newKrIds} onChange={setNewKrIds} busy={busy}/>}
-        {form.type==='subtask' && activity?.type!=='subtask' && <p>I Subtask ereditano i Key Result della Story selezionata.</p>}
+        {form.type==='subtask' && activity?.type!=='subtask' && <p>I Subtask ereditano i Key Result della Story selezionata.{newSubtaskInSprint && ' Il nuovo Subtask apparirà nella Kanban in To Do, Da pianificare se senza stima.'}</p>}
         {activity && (form.type!=='subtask' || activity.type==='subtask') && <ActivityStrategyLinks activity={activity} strategy={strategy} refresh={onSaved} inActiveSprint={included} changes={krChanges} setChanges={setKrChanges} formBusy={busy} onBusyChange={setBusy}/>}
         <ActivityDescriptionFields type={form.type} value={description}/>
         {activity && activity.type === 'story' && form.type === 'story' && !activity.archived_at && <section className="editor-subtasks"><h3>Subtask ({orderedChildren(allActivities,activity.id).length})</h3><button type="button" className="secondary" disabled={busy} onClick={()=>setCreatingSubtask(true)}>+ Aggiungi Subtask</button>{orderedChildren(allActivities,activity.id).map(child=><p key={child.id}>{child.title} · {statusLabels[child.status]}{child.estimate_minutes !== null && ` · ${formatEstimateMinutes(child.estimate_minutes)}`}{child.due_date && <> · <ActivityDueDate date={child.due_date}/></>}</p>)}</section>}
@@ -121,7 +123,7 @@ function Editor({ activity, stories, sessions, allActivities, strategy, ownerId,
         <label>Stato<select disabled={!activity} value={form.status} onChange={event => patch({ status: event.target.value as Status })}>{Object.entries(statusLabels).map(([key, value]) => <option value={key} key={key}>{value}</option>)}</select>{!activity && <small>Le nuove attività iniziano in To Do.</small>}</label></div>
         <div className="form-grid">{form.type === 'story'
           ? <label>Stima (SP)<input type="text" inputMode="decimal" placeholder="Es. 5 o 5,5" value={pointsText} onChange={event => { setPointsText(event.target.value); setPointsDirty(true) }}/></label>
-          : <div className="estimate-fields"><label>Stima ore<input type="text" inputMode="numeric" placeholder="0" value={estimateHours} onChange={event => { setEstimateHours(event.target.value); setHoursDirty(true) }}/></label><label>Stima minuti<input type="text" inputMode="numeric" placeholder="50" value={estimateMinutePart} onChange={event => { setEstimateMinutePart(event.target.value); setHoursDirty(true) }}/></label><small>Facoltativa alla creazione; ore e minuti interi, senza arrotondamenti.</small></div>}
+          : <div className="estimate-fields"><label>Stima ore<input type="text" inputMode="numeric" placeholder="0" value={estimateHours} onChange={event => { setEstimateHours(event.target.value); setHoursDirty(true) }}/></label><label>Stima minuti<input type="text" inputMode="numeric" placeholder="50" value={estimateMinutePart} onChange={event => { setEstimateMinutePart(event.target.value); setHoursDirty(true) }}/></label><small>{newSubtaskInSprint ? 'Facoltativa; con stima il Subtask viene pianificato automaticamente.' : 'Facoltativa alla creazione; ore e minuti interi, senza arrotondamenti.'}</small></div>}
         <label>Scadenza<input type="date" value={form.due_date ?? ''} onChange={event => patch({ due_date: event.target.value || null })}/></label></div>
         {activity && <section className="editor-sessions"><h3>Tempo registrato</h3><p>Tempo diretto {formatDuration(ownSessions.reduce((sum, session) => sum + sessionSeconds(session, now), 0))}</p>{activity.type === 'story' && <p>Story e Subtask {formatDuration(storySeconds(activity.id, allActivities, sessions, now))}</p>}
           <details><summary>Sessioni precedenti ({ownSessions.length})</summary>{ownSessions.length === 0 ? <p>Nessuna sessione registrata.</p> : <ul>{ownSessions.map(session => <li key={session.id}>{new Date(session.started_at).toLocaleString('it-IT')} → {session.ended_at ? new Date(session.ended_at).toLocaleString('it-IT') : 'in corso'} · {formatDuration(sessionSeconds(session, now))}</li>)}</ul>}</details>
@@ -151,6 +153,7 @@ export default function App() {
   const [sessions, setSessions] = useState<TimeSession[]>([])
   const [strategy, setStrategy] = useState<StrategySnapshot>(emptyStrategy)
   const [view, setView] = useState<'product' | 'sprint' | 'strategy' | 'history'>('sprint')
+  const [strategyNodeId, setStrategyNodeId] = useState<string | null>(null)
   const [refinementOpen, setRefinementOpen] = useState(false)
   const [refinementDirty, setRefinementDirty] = useState(false)
   const [backlogFilter, setBacklogFilter] = useState<'all' | 'story' | 'task'>('all')
@@ -334,7 +337,7 @@ export default function App() {
   const topLevel = backlogRoots.filter(item => backlogFilter === 'all' || item.type === backlogFilter)
   function navigate(next: 'product' | 'sprint' | 'strategy' | 'history') {
     if (refinementOpen && refinementDirty && !window.confirm('La bozza di Refinement contiene modifiche non salvate. Uscire e scartarle?')) return
-    setRefinementOpen(false); setRefinementDirty(false); setView(next)
+    setRefinementOpen(false); setRefinementDirty(false); setStrategyNodeId(null); setView(next)
   }
   function backlogCard(item: Activity, index: number, siblings: Activity[]) {
     const children = item.type === 'story' ? orderedChildren(backlog, item.id) : []
@@ -366,7 +369,7 @@ export default function App() {
       <label>Filtro attività<select value={backlogFilter} onChange={event => setBacklogFilter(event.target.value as 'all' | 'story' | 'task')}><option value="all">Tutte</option><option value="story">User Story</option><option value="task">Task</option></select></label>
       {topLevel.length === 0 && <div className="empty"><h2>{backlogRoots.length ? 'Nessuna attività per questo filtro' : 'Il Product Backlog è vuoto'}</h2><p>{backlogRoots.length ? <button className="quiet" onClick={() => setBacklogFilter('all')}>Mostra tutte</button> : visible.length ? 'Le attività pianificate sono nello Sprint Backlog.' : 'Crea una User Story o un Task per iniziare.'}</p>{!backlogRoots.length && visible.length > 0 && <button className="secondary" onClick={() => navigate('sprint')}>Vai allo Sprint Backlog</button>}</div>}
       {priorities.map(priority => { const group = topLevel.filter(item => item.priority === priority); if (!group.length) return null; return <section className="group" key={priority}><h2><span className={`dot ${priority}`}></span>{priorityLabels[priority]} <small>{group.length}</small></h2><div className="cards">{group.map((item, index) => backlogCard(item, index, group))}</div></section> })}
-    </main> : view === 'strategy' ? <StrategicPanel ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} strategy={strategy} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} syncStatus={syncStatus}/>}
+    </main> : view === 'strategy' ? <StrategicPanel initialNodeId={strategyNodeId} ownerId={user.id} strategy={strategy} activities={items} sessions={sessions} status={syncStatus} refresh={refresh} openAssistant={() => setAssistantOpen(true)}/> : <SprintPanel view={view} ownerId={user.id} activities={items} sprints={sprints} links={links} sessions={sessions} strategy={strategy} refresh={refresh} report={setError} changeStatus={changeStatus} requestTransitionConfirmation={requestTransitionConfirmation} openActivity={setEditor} openKeyResult={node => { setStrategyNodeId(node.id); setView('strategy') }} syncStatus={syncStatus}/>}
     <footer className="app-footer"><AppInfo/></footer>
     <AssistantPanel open={assistantOpen} onClose={() => setAssistantOpen(false)} ownerId={user.id}
       snapshot={{ activities:items,sprints,links,sessions,strategy }} syncStatus={syncStatus} refresh={refresh} onWorkingChange={setAssistantWorking} requestTransitionConfirmation={requestTransitionConfirmation}/>

@@ -2,8 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { saveActivity } from './api'
 import { parseHoursMinutes, priorities, priorityLabels, validateActivity, type Activity, type ActivityInput, type Priority } from './domain'
 
-export default function SubtaskCreator({parent, ownerId, stories, refresh, onClose}: {
-  parent: Activity; ownerId: string; stories: Activity[]; refresh: () => Promise<void>; onClose: () => void
+export default function SubtaskCreator({parent, inActiveSprint, ownerId, stories, refresh, onClose}: {
+  parent: Activity; inActiveSprint: boolean; ownerId: string; stories: Activity[]; refresh: () => Promise<void>; onClose: () => void
 }) {
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -28,7 +28,7 @@ export default function SubtaskCreator({parent, ownerId, stories, refresh, onClo
     try { await refresh() } catch { /* The next normal refresh will display the queued Subtask. */ } finally { onClose() }
   }
   return <form className="form subtask-create" onSubmit={submit}>
-    <p>Collegato a <strong>{parent.title}</strong>. Il Subtask nasce in To Do nel Product Backlog e eredita i Key Result della Story.</p>
+    <p>Collegato a <strong>{parent.title}</strong>. {inActiveSprint ? 'Il Subtask apparirà nella Kanban in To Do. Con una stima sarà aggiunto automaticamente allo Sprint Backlog; senza stima sarà Da pianificare.' : 'Il Subtask nasce in To Do nel Product Backlog.'} Eredita i Key Result della Story.</p>
     <label>Titolo *<input autoFocus required maxLength={200} value={title} onChange={event=>setTitle(event.target.value)}/></label>
     <label>Descrizione<textarea rows={4} value={description} onChange={event=>setDescription(event.target.value)}/></label>
     <label>Priorità<select value={priority} onChange={event=>setPriority(event.target.value as Priority)}>{priorities.map(value=><option key={value} value={value}>{priorityLabels[value]}</option>)}</select></label>

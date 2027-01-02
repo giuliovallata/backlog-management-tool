@@ -7,7 +7,7 @@ import { automaticValue, krProgress, objectiveProgress, validateNode, type NodeK
 import type { SyncStatus } from './offline/client'
 import StrategyActivityPicker from './StrategyActivityPicker'
 
-type Props = { ownerId: string; strategy: StrategySnapshot; activities: Activity[]; sessions: TimeSession[]; status: SyncStatus;
+type Props = { initialNodeId?: string | null; ownerId: string; strategy: StrategySnapshot; activities: Activity[]; sessions: TimeSession[]; status: SyncStatus;
   refresh: () => Promise<void>; openAssistant: () => void }
 const kinds: Record<NodeKind, string> = { vision: 'Visione', annual: 'Obiettivo annuale', objective: 'Objective', kr: 'Key Result' }
 const child: Record<NodeKind, NodeKind | null> = { vision: 'annual', annual: 'objective', objective: 'kr', kr: null }
@@ -36,16 +36,17 @@ function displayProgress(node: StrategicNode, nodes: StrategicNode[]): string {
   return ''
 }
 
-export default function StrategicPanel({ ownerId, strategy, activities, sessions, status, refresh, openAssistant }: Props) {
+export default function StrategicPanel({ initialNodeId, ownerId, strategy, activities, sessions, status, refresh, openAssistant }: Props) {
   const [openedAt] = useState(() => Date.now())
   const [yearFilter, setYearFilter] = useState(String(currentYear))
   const [quarterFilter, setQuarterFilter] = useState('all')
   const [showArchived, setShowArchived] = useState(false)
   const [expanded, setExpanded] = useState<string[]>([])
-  const [editor, setEditor] = useState<StrategicNode | null>(null)
-  const [original, setOriginal] = useState<StrategicNode | null>(null)
-  const [valueText, setValueText] = useState('')
-  const [qualitative, setQualitative] = useState('')
+  const initialNode = strategy.nodes.find(node => node.id === initialNodeId && node.owner_id === ownerId && !node.archived_at) ?? null
+  const [editor, setEditor] = useState<StrategicNode | null>(() => initialNode ? {...initialNode} : null)
+  const [original, setOriginal] = useState<StrategicNode | null>(initialNode)
+  const [valueText, setValueText] = useState(initialNode?.current_value?.toString() ?? '')
+  const [qualitative, setQualitative] = useState(initialNode?.qualitative ?? '')
   const [busy, setBusy] = useState(false)
   const [localError, setLocalError] = useState('')
   const nodes = strategy.nodes

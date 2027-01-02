@@ -46,5 +46,7 @@ Ordine di implementazione approvato a livello generale; dettaglio incrementi fut
 
 - Incremento 13 — Usabilità quotidiana: tema scuro, campi AC separati, link ai KR durante lo Sprint, avanzamento Review, allineamento checkbox Retro e creazione Subtask dalla Story, selettore KR anche alla creazione e separazione Product Backlog/Sprint Backlog e Kanban prioritaria con strumenti espandibili e scadenza visibile sulle schede (US15.1–US15.10). Dettagli INCREMENT_13.md.
 
+- Incremento 14 — Kanban centrata su Task, Subtask e Story senza figli; pannello Story comprimibile con filtro e progresso distinto; verifica manuale degli AC e chiusura esplicita della Story; Program Board per Objective/KR del trimestre collegati allo Sprint, outcome reale separato dal lavoro e filtro KR, attività senza collegamento, coerenza offline (US16.1–US16.6). Dettagli INCREMENT_14.md.
+
 ## Stato e pianificazione
-Incrementi 1–12 approvati e rilasciati: baseline 0.2.0 su main (merge PR #32), migrazioni fino a 00016. Incremento 13 autorizzato nelle sei migliorie raccolte dopo l'uso di 0.2.0, branch increment-13, aggiornamento 0.2.5. Ricorrenze, notifiche, analytics e previsione storica della durata delle singole Story restano futuri.
+Incrementi 1–13 rilasciati, baseline 0.2.5 su main, migrazioni fino a 00016. Incremento 14 autorizzato, branch increment-14, versione candidata 0.2.8; tutti i Subtask incompleti delle Story pianificate sono visibili in Kanban, anche se Da pianificare; la nuova creazione stimata associa direttamente il figlio allo Sprint attivo. Ricorrenze, notifiche, analytics e previsione storica della durata delle singole Story restano futuri.
